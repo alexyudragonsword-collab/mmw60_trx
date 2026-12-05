@@ -43,14 +43,22 @@
     sc_pj: {example: "04", after: "== 4. power blocks per bit", line: "ay_sc EDMG channel 2 @60.48 GHz {*} {*} {*} {*} — {*} — {}"}
     of_rate: {example: "04", after: "== 4. power blocks per bit", line: "ay_ofdm EDMG channel 2 @60.48 GHz {} {*} {*} {*} — {*} — {*}"}
     of_pj: {example: "04", after: "== 4. power blocks per bit", line: "ay_ofdm EDMG channel 2 @60.48 GHz {*} {*} {*} {*} — {*} — {}"}
-    be_rate: {example: "04", line: "be rows at their calibrated cap, fastest and fewest pJ/bit: be_upclocked 11be 80M K=32 @60.48 GHz MCS2 {} Mb/s {*} pJ/bit"}
-    be_pj: {example: "04", line: "be rows at their calibrated cap, fastest and fewest pJ/bit: be_upclocked 11be 80M K=32 @60.48 GHz MCS2 {*} Mb/s {} pJ/bit"}
-    be_dec: {example: "04", line: "be rows at their calibrated cap, fastest and fewest pJ/bit: be_upclocked 11be 80M K=32 @60.48 GHz MCS2 {*} Mb/s {*} pJ/bit (decoder {} of it)"}
+    # since 2026-12-05 the be rows are read on their calibrated chains, as the ay rows are (ROADMAP A3)
+    be_rate: {example: "04", line: "be rows at their calibrated cap (measured), fastest and fewest pJ/bit: be_upclocked 11be 80M K=32 @60.48 GHz MCS3 {} Mb/s {*} pJ/bit"}
+    be_pj: {example: "04", line: "be rows at their calibrated cap (measured), fastest and fewest pJ/bit: be_upclocked 11be 80M K=32 @60.48 GHz MCS3 {*} Mb/s {} pJ/bit"}
+    be_dec: {example: "04", line: "be rows at their calibrated cap (measured), fastest and fewest pJ/bit: be_upclocked 11be 80M K=32 @60.48 GHz MCS3 {*} Mb/s {*} pJ/bit (decoder {} of it)"}
+    # the IQcal lookup, kept as the comparison column (the reading until 2026-12-05)
+    lu_rate: {example: "04", line: "be rows at their calibrated cap (IQcal lookup), fastest and fewest pJ/bit: be_upclocked 11be 80M K=32 @60.48 GHz MCS2 {} Mb/s {*} pJ/bit"}
+    lu_pj: {example: "04", line: "be rows at their calibrated cap (IQcal lookup), fastest and fewest pJ/bit: be_upclocked 11be 80M K=32 @60.48 GHz MCS2 {*} Mb/s {} pJ/bit"}
+    lu_dec: {example: "04", line: "be rows at their calibrated cap (IQcal lookup), fastest and fewest pJ/bit: be_upclocked 11be 80M K=32 @60.48 GHz MCS2 {*} Mb/s {*} pJ/bit (decoder {} of it)"}
   quotes:
     # 2026-11-18: the OFDM row passed MCS 14 by 0.05 dB and the order turned round (before: SC 5.6 % faster, 6.9 % fewer pJ/bit)
     - {doc: cairn/comparison-table.md, text: "OFDM 行 {of_rate} Mb/s、{of_pj} pJ/bit，SC 行 {sc_rate} Mb/s、{sc_pj} pJ/bit：OFDM 快 {100 * (of_rate / sc_rate - 1)} %，每比特省 {100 * (1 - of_pj / sc_pj)} %"}
-    - {doc: cairn/comparison-table.md, text: "MCS2、{be_rate} Mb/s、{be_pj} pJ/bit（其中解码器 {be_dec}）"}
-    - {doc: cairn/comparison-table.md, text: "SC 行快 {sc_rate / be_rate} 倍，每比特省 {be_pj / sc_pj} 倍；扣掉 be 的解码器也是 {(be_pj - be_dec) / sc_pj} 倍"}
+    - {doc: cairn/comparison-table.md, text: "MCS3、{be_rate} Mb/s、{be_pj} pJ/bit（其中解码器 {be_dec}）"}
+    - {doc: cairn/comparison-table.md, text: "SC 行对它速率 {sc_rate / be_rate} 倍，每比特省 {be_pj / sc_pj} 倍；扣掉 be 的解码器是 {(be_pj - be_dec) / sc_pj} 倍"}
+    - {doc: cairn/comparison-table.md, text: "查表读法下是 MCS2、{lu_rate} Mb/s、{lu_pj} pJ/bit（其中解码器 {lu_dec}），倍数是 {sc_rate / lu_rate} 与 {lu_pj / sc_pj}"}
+    - {doc: cairn/ay.md, text: "11be 80 MHz × 32（2.56 GHz）的 MCS3，{be_rate} Mb/s、{be_pj} pJ/bit；ay SC {sc_rate} Mb/s、{sc_pj} pJ/bit，速率 {sc_rate / be_rate} 倍、每比特省 {be_pj / sc_pj} 倍（OFDM {of_rate} / {of_pj}，{of_rate / be_rate} 倍、{be_pj / of_pj} 倍）"}
+    - {doc: cairn/ay.md, text: "查表读法下是 MCS2、{lu_rate} Mb/s、{lu_pj} pJ/bit，倍数是 {sc_rate / lu_rate} 与 {lu_pj / sc_pj}"}
 
 - name: ex04 20 MHz base, K = 16 vs K = 32 pJ/bit at the conformance cap (K = 32 is cheaper since the measured PA)
   values:

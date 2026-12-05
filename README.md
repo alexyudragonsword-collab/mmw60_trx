@@ -93,11 +93,12 @@ python examples/11_topology_a_digital_upclock.py           # 全量约 17 分钟
 
 `mmw60.compare` 把每种方案（拓扑 × 波形，8 格全部点名；不成立的写明理由）放在**同一个** `Frontend60` 实例上：K = 1 的 WiFi 7 链、拓扑 B 的 K = 1 … 32、拓扑 A，
 以及拓扑 B 上的两种 802.11ay 波形（示例 04 §1b：时域底板，原始链与真跑过校准的链各一列，合规上限与 be 行同一条余量规则），
+be 行也在真跑过校准的链上读一次时域（§1b 下半；示例 03 IRR 查表的读法留作对照列）——同口径下单天线的 ay 对 be 最好的一行（11be 80 MHz × 32 MCS3）是打平的（`cairn/ay.md` 开头），
 每行 MCS 上限、吞吐、b/s/Hz、EIRP 余量、pJ/bit（`mmw60.power`，Halo 示例 41 口径，读比值）；解析底板 / 时域 EVM / wifitrx `EvmBudget` 三方对账；
 LO 三种剖面（11ad pole-zero、WiFi 7 频综、pllsim 6.048 GHz ×10 剖面，带倍频器底噪的四档）并排；`--sensitivity` 列出哪些系数和假设改写结论。
 
 ```bash
-python examples/04_comparison_table.py                       # 约 10 s；写 examples/output/04_comparison_table.md
+python examples/04_comparison_table.py                       # 约 1.5 分钟（4 核）；写 examples/output/04_comparison_table.md
 python tools/budget_report.py --base 11be:80e6 --k 4,8,16,32 --sensitivity -o table.md --json table.json
 ```
 

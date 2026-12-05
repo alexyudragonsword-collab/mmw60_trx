@@ -32,7 +32,30 @@ scheme                                       fs[GS/s] occ[GHz] unit[ns]  CFO/STF
 ay_ofdm EDMG channel 2 @60.48 GHz                5.28    1.815    230.3  2.42/10.31      -7.45    -20.99       —   MCS14   4742     188    MCS15   5106
 ay_sc EDMG channel 2 @60.48 GHz                  5.28    1.760    290.9  2.42/6.88       -8.14    -24.35       —   MCS14   4620     189    MCS16   5390
 (floors: the worst constellation's; cal = wifitrx's sequence on the ay chain at the preset back-off, IRR 43.0 dB, LO leak -59.0 dBc; caps by the EDMG TX EVM limits under the be rows' rule, the floor 3 dB under the limit (assumed.mcs_evm_margin_db), the passing MCS with the highest rate; Mb/s and pJ/bit at the calibrated cap, no decoder counted; 'at limit' = the calibrated cap with no margin, example 15's reading; per constellation and back-off: example 15)
-be rows at their calibrated cap, fastest and fewest pJ/bit: be_upclocked 11be 80M K=32 @60.48 GHz MCS2 3459 Mb/s 272 pJ/bit (decoder 14 of it)
+be rows on their calibrated chains, read as the ay rows are (time-domain EVM, flat, no noise; zero-IF: wifitrx's sequence on the row's own chains at the preset back-off, no DPD; topology A: the chip's chains, calibrated as built), next to the IQcal lookup of section 1:
+  scheme                                         meas IRR  TD cal   cap  Mb/s pJ/bit  |    IRR  floor   cap  Mb/s pJ/bit      Δ
+  be 11ac 20M IF extender @60.48 GHz             as built  -20.14  MCS3    26  22455  |   53.6 -19.71  MCS3    26  22455  -0.43
+  be_upclocked 11ac 20M K=4 IF extender @60.48 GHz as built  -20.14  MCS3   104   6653  |   53.8 -19.99  MCS3   104   6653  -0.14
+  be_upclocked 11ac 20M K=8 IF extender @60.48 GHz as built  -20.38  MCS3   208   3847  |   50.5 -20.23  MCS3   208   3847  -0.15
+  be_upclocked 11ac 20M K=16 IF extender @60.48 GHz as built  -20.58  MCS3   416   2344  |   51.7 -20.41  MCS3   416   2344  -0.17
+  be 11ac 20M K=1 @6 GHz (WiFi 7 chain)              53.6  -19.24  MCS3    26   6662  |   53.6 -19.77  MCS3    26   6662  +0.53
+  be_upclocked 11ac 20M K=1 @60.48 GHz               53.6    5.68     —     —      —  |   53.6 -19.77  MCS3    26   8200  +25.45
+  be_upclocked 11ac 20M K=4 @60.48 GHz               53.8  -19.22  MCS3   104   2624  |   53.8 -20.03  MCS3   104   2624  +0.81
+  be_upclocked 11ac 20M K=8 @60.48 GHz               50.5  -19.61  MCS3   208   1554  |   50.5 -20.28  MCS3   208   1554  +0.66
+  be_upclocked 11ac 20M K=16 @60.48 GHz              51.7  -20.04  MCS3   416    952  |   51.7 -20.49  MCS3   416    952  +0.45
+  be_upclocked 11ac 20M K=32 @60.48 GHz              46.9  -20.47  MCS3   832    602  |   46.9 -19.55  MCS3   832    602  -0.92
+  be 11be 80M IF extender @60.48 GHz             as built  -20.14  MCS3   144   4824  |   53.8 -19.59  MCS3   144   4824  -0.55
+  be_upclocked 11be 80M K=4 IF extender @60.48 GHz as built  -20.22  MCS3   576   1715  |   51.7 -19.61  MCS3   576   1715  -0.61
+  be 11be 80M K=1 @6 GHz (WiFi 7 chain)              53.8  -20.29  MCS3   144   1640  |   53.8 -19.64  MCS3   144   1640  -0.65
+  be_upclocked 11be 80M K=4 @60.48 GHz               51.7  -20.32  MCS3   576    710  |   51.7 -19.70  MCS3   576    710  -0.62
+  be_upclocked 11be 80M K=8 @60.48 GHz               46.8  -20.45  MCS3  1153    458  |   46.9 -19.77  MCS3  1153    458  -0.69
+  be_upclocked 11be 80M K=16 @60.48 GHz              40.4  -20.59  MCS3  2306    308  |   46.9 -19.86  MCS3  2306    308  -0.73
+  be_upclocked 11be 80M K=32 @60.48 GHz              38.6  -20.85  MCS3  4612    215  |   38.6 -18.95  MCS2  3459    272  -1.90
+  be 11be 320M IF extender @60.48 GHz            as built  -19.81  MCS3   576   1718  |   51.7 -19.51  MCS3   576   1718  -0.30
+  be 11be 320M IF ext. PA bypass @60.48 GHz      as built  -19.74  MCS3   576    950  |   51.7 -19.51  MCS3   576    950  -0.23
+  (Δ = TD cal − lookup floor; the lookup takes the IRR of the widest bandwidth example 03 measured at or below the row's and carries the preset channel's ISI beyond the GI, the TD reading is flat)
+be rows at their calibrated cap (measured), fastest and fewest pJ/bit: be_upclocked 11be 80M K=32 @60.48 GHz MCS3 4612 Mb/s 215 pJ/bit (decoder 22 of it)
+be rows at their calibrated cap (IQcal lookup), fastest and fewest pJ/bit: be_upclocked 11be 80M K=32 @60.48 GHz MCS2 3459 Mb/s 272 pJ/bit (decoder 14 of it)
 
 == 2. cross-checks: analytic floor vs time-domain EVM (|Δ| ≤ 2 dB while the floor ≤ −8 dB and the CFO is caught), EvmBudget vs floor ==
   be 11ac 20M IF extender @60.48 GHz           TD − floor -0.4 dB ok         EvmBudget − floor +0.0 dB

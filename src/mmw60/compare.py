@@ -283,6 +283,19 @@ class Row:
     dec_next_margin_db: float | None = None
     dec_mcs_cal_range: tuple | None = None
     dec_cal_next_margin_db: float | None = None
+    #: the calibrated chain read the way the 802.11ay rows are (ROADMAP A3, 2026-12-05): the row's
+    #: waveform, flat, no noise, on chains wifitrx's sequence calibrated at the preset back-off
+    #: (``calcheck.run_cal_at``, no DPD: the floor takes the PA without predistortion); topology A's
+    #: chip is calibrated as its chains are built, so its reading is ``td_evm_db``.  Time-domain only
+    #: (None without it).  The ``*_cal`` fields above stay the lookup: the analytic sum with example
+    #: 03's measured IRR, the comparison column
+    td_cal_evm_db: float | None = None
+    td_cal_source: str | None = None
+    td_cal_irr_db: float | None = None          # min(tx_iq, rx_iq) of that run (zero-IF rows)
+    max_mcs_cal_td: int | None = None
+    rate_cal_td_mbps: float | None = None
+    power_cal_td: dict | None = None
+    usable_cal_td: bool | None = None
 
     @property
     def label(self) -> str:
@@ -398,6 +411,7 @@ def evaluate_scheme(s: Scheme, fe: Frontend60, coeffs: PowerCoefficients | None 
     if time_domain:
         flat = dc.replace(cfg, channel=ChannelConfig(model="flat"))
         row.td_evm_db = evm_at(flat, None, n_packets=1, frontend=fe)["evm_db"]
+        calibrated_td(row, cfg, fe, coeffs, phy, plan_ok)
     if cfg.coded:
         row.dec_floor_db = decoder_floor_db(a["floor_db"], row.td_evm_db, bool(a["cfo_captured"]))
         d = decoder_cap(row.dec_floor_db, cfg.phy.standard, cfg.phy.bandwidth_hz, dec_margin_db)
@@ -415,6 +429,43 @@ def evaluate_scheme(s: Scheme, fe: Frontend60, coeffs: PowerCoefficients | None 
             row.dec_rate_cal_mbps = r_dec_cal / 1e6
             row.power_dec_cal = power_report(cfg, fe, r_dec_cal, coeffs, phy, mcs_index=d_cal["mcs"]).as_dict()
     return row
+
+
+CAL_TD_SOURCES = {"run_cal_at": "wifitrx's sequence on the row's own chains at the preset back-off, no DPD",
+                  "chip_as_built": "topology A: the chip's chains, calibrated as they are built (td_evm_db)"}
+
+
+def calibrated_td(row: Row, cfg: Mmw60Config, fe: Frontend60, coeffs, phy, plan_ok) -> None:
+    """The row on its calibrated chain, read as the 802.11ay rows are: the time-domain EVM of the
+    row's waveform (flat, no noise) and the conformance cap, rate and power blocks there.  Zero-IF
+    rows run wifitrx's sequence on their own chains (``calcheck.run_cal_at``, the preset back-off,
+    no DPD) and hand the chains to the link (``LinkSim(chains=)``); topology A's reading is the one
+    the row already has."""
+    import copy
+
+    from .calcheck import run_cal_at
+    from .sim.link import evm_at
+    if cfg.topology == "if_extender":
+        row.td_cal_evm_db, row.td_cal_source = row.td_evm_db, "chip_as_built"
+    elif cfg.frontend.model == "zero_if_chain":
+        run = run_cal_at(fe, cfg.upclock_k, cfg.phy.bandwidth_hz, oversampling=cfg.phy.oversampling,
+                         standard=cfg.phy.standard, obo_db=fe.obo_db if fe.pa_enabled else None, with_dpd=False)
+        if run.chains is None:
+            return
+        flat = dc.replace(cfg, channel=ChannelConfig(model="flat"))
+        row.td_cal_evm_db = evm_at(flat, None, n_packets=1, frontend=fe,
+                                   chains=copy.deepcopy(run.chains[:2]))["evm_db"]
+        row.td_cal_source = "run_cal_at"
+        irr = [r.value for r in run.rows if r.step in ("tx_iq", "rx_iq") and r.value is not None]
+        row.td_cal_irr_db = min(irr) if irr else None
+    else:
+        return
+    row.max_mcs_cal_td = max_mcs_for_floor(row.td_cal_evm_db, cfg.phy.standard)
+    row.usable_cal_td = bool(row.cfo_captured and plan_ok is not False and row.max_mcs_cal_td is not None)
+    if row.max_mcs_cal_td is not None:
+        r = data_rate_bps(cfg.phy.standard, cfg.phy.bandwidth_hz, row.max_mcs_cal_td, phy.t_symbol_eff)
+        row.rate_cal_td_mbps = r / 1e6
+        row.power_cal_td = power_report(cfg, fe, r, coeffs, phy, mcs_index=row.max_mcs_cal_td).as_dict()
 
 
 # ------------------------------------------------------------------ the report

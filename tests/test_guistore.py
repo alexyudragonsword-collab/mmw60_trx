@@ -359,6 +359,39 @@ def test_every_baseline_row_carries_term_shares_the_usable_flag_and_the_power_at
         assert (r["power_dec_cal"] is None) == (r["dec_mcs_cal"] is None)
 
 
+def test_the_baseline_be_rows_on_their_calibrated_chains_are_the_accepted_example_04_block():
+    """ROADMAP A3 (2026-12-05): every be row read on its calibrated chain next to the IQcal lookup,
+    line by line as example 04 section 1b prints it, and the two 'best be row' lines."""
+    rep = BASELINE["table"]["report"]
+    rows = [r for r in rep["rows"] if r["td_cal_evm_db"] is not None]
+    text = (EXPECTED / "04_comparison_table.txt").read_text(encoding="utf-8").splitlines()
+    start = next(i for i, ln in enumerate(text) if ln.startswith("be rows on their calibrated chains"))
+    lines = text[start + 2:start + 2 + len(rows)]
+    assert len(rows) == 19 and text[start + 2 + len(rows)].startswith("  (Δ = TD cal − lookup floor")
+    dash = lambda v, f: "—" if v is None else f.format(v)                                        # noqa: E731
+    for ln, r in zip(lines, rows):
+        irr = "as built" if r["td_cal_source"] == "chip_as_built" else f"{r['td_cal_irr_db']:.1f}"
+        pm = dash(r["power_cal_td"] and r["power_cal_td"]["pj_per_bit"], "{:.0f}")
+        pl = dash(r["power_cal"] and r["power_cal"]["pj_per_bit"], "{:.0f}")
+        want = (f"  {r['label']:<46} {irr:>8} {r['td_cal_evm_db']:7.2f} {dash(r['max_mcs_cal_td'], 'MCS{}'):>5} "
+                f"{dash(r['rate_cal_td_mbps'], '{:.0f}'):>5} {pm:>6}  |  {r['irr_cal_db']:5.1f} "
+                f"{r['floor_cal_db']:6.2f} {dash(r['max_mcs_cal'], 'MCS{}'):>5} "
+                f"{dash(r['rate_cal_mbps'], '{:.0f}'):>5} "
+                f"{pl:>6}  {r['td_cal_evm_db'] - r['floor_cal_db']:+5.2f}")
+        assert ln == want
+    # the one row whose tier the reading moves, both ways, and the best lines that follow from it
+    top = next(r for r in rows if r["label"] == "be_upclocked 11be 80M K=32 @60.48 GHz")
+    assert (top["max_mcs_cal_td"], top["max_mcs_cal"]) == (3, 2)
+    moved = [r["label"] for r in rows if r["max_mcs_cal_td"] != r["max_mcs_cal"] and r["cfo_captured"]]
+    assert moved == [top["label"]]
+    for key, what in (("be_best_at_calibrated_cap_measured", "measured"),
+                      ("be_best_at_calibrated_cap", "IQcal lookup")):
+        best = rep[key]
+        assert best["fastest"] == best["fewest_pj_per_bit"] == top["label"]
+        assert any(ln.startswith(f"be rows at their calibrated cap ({what}), fastest and fewest pJ/bit: {top['label']}")
+                   for ln in text)
+
+
 def test_the_baseline_lo_models_are_the_accepted_example_04_section():
     """The LO models side by side: every (model, K) row as example 04 prints it."""
     lo = BASELINE["table"]["report"]["lo_models"]
