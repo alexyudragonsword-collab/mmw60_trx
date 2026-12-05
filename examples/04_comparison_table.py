@@ -105,18 +105,47 @@ def main(argv=None) -> int:
               f"(assumed.mcs_evm_margin_db), the passing MCS with the highest rate; Mb/s and pJ/bit at the calibrated "
               f"cap, no decoder counted; 'at limit' = the calibrated cap with no margin, example 15's reading; "
               f"per constellation and back-off: example 15)")
-        # the be rows on the same footing: their calibrated cap (the IQcal column: the analytic floor at
-        # example 03's measured IRR), only rows that catch the CFO and sit in the 57-71 GHz plan
-        be_cal = [r for r in rep["rows"] if r["power_cal"] and r["cfo_captured"] and r["plan_ok"] is not False]
-        if be_cal:
-            fast = max(be_cal, key=lambda r: r["rate_cal_mbps"])
-            cheap = min(be_cal, key=lambda r: r["power_cal"]["pj_per_bit"])
-            pairs = [("fastest and fewest pJ/bit", fast)] if fast is cheap else [("fastest", fast),
-                                                                                  ("fewest pJ/bit", cheap)]
-            for what, r in pairs:
-                print(f"be rows at their calibrated cap, {what}: {r['label']} MCS{r['max_mcs_cal']} "
-                      f"{r['rate_cal_mbps']:.0f} Mb/s {r['power_cal']['pj_per_bit']:.0f} pJ/bit "
-                      f"(decoder {r['power_cal']['blocks'].get('decoder', {}).get('pj_per_bit', 0):.0f} of it)")
+        # the be rows on the same footing (ROADMAP A3, 2026-12-05): each on its calibrated chain read the
+        # way the ay rows are -- the row's waveform, flat, no noise, on the chains wifitrx's sequence
+        # calibrated at the preset back-off (no DPD); topology A's chip calibrates as its chains are
+        # built.  Next to it the IQcal column of section 1 (the analytic sum at example 03's measured
+        # IRR, with the preset channel's ISI term in it): the comparison column, kept.
+        be = [r for r in rep["rows"] if r["td_cal_evm_db"] is not None]
+        if be:
+            print("be rows on their calibrated chains, read as the ay rows are (time-domain EVM, flat, no noise; "
+                  "zero-IF: wifitrx's sequence on the row's own chains at the preset back-off, no DPD; topology A: "
+                  "the chip's chains, calibrated as built), next to the IQcal lookup of section 1:")
+            print(f"  {'scheme':<46} {'meas IRR':>8} {'TD cal':>7} {'cap':>5} {'Mb/s':>5} {'pJ/bit':>6}  |  "
+                  f"{'IRR':>5} {'floor':>6} {'cap':>5} {'Mb/s':>5} {'pJ/bit':>6}  {'Δ':>5}")
+            for r in be:
+                irr = "as built" if r["td_cal_source"] == "chip_as_built" else f"{r['td_cal_irr_db']:.1f}"
+                cap_m = "—" if r["max_mcs_cal_td"] is None else f"MCS{r['max_mcs_cal_td']}"
+                rate_m = "—" if r["rate_cal_td_mbps"] is None else f"{r['rate_cal_td_mbps']:.0f}"
+                pj_m = "—" if not r["power_cal_td"] else f"{r['power_cal_td']['pj_per_bit']:.0f}"
+                cap_l = "—" if r["max_mcs_cal"] is None else f"MCS{r['max_mcs_cal']}"
+                rate_l = "—" if r["rate_cal_mbps"] is None else f"{r['rate_cal_mbps']:.0f}"
+                pj_l = "—" if not r["power_cal"] else f"{r['power_cal']['pj_per_bit']:.0f}"
+                print(f"  {r['label']:<46} {irr:>8} {r['td_cal_evm_db']:7.2f} {cap_m:>5} {rate_m:>5} {pj_m:>6}  |  "
+                      f"{r['irr_cal_db']:5.1f} {r['floor_cal_db']:6.2f} {cap_l:>5} {rate_l:>5} {pj_l:>6}  "
+                      f"{r['td_cal_evm_db'] - r['floor_cal_db']:+5.2f}")
+            print("  (Δ = TD cal − lookup floor; the lookup takes the IRR of the widest bandwidth example 03 measured "
+                  "at or below the row's and carries the preset channel's ISI beyond the GI, the TD reading is flat)")
+
+        def best(rows, cap, rate, power):
+            ok = [r for r in rows if r[power] and r["cfo_captured"] and r["plan_ok"] is not False]
+            if not ok:
+                return
+            fast = max(ok, key=lambda r: r[rate])
+            cheap = min(ok, key=lambda r: r[power]["pj_per_bit"])
+            return [("fastest and fewest pJ/bit", fast)] if fast is cheap else [("fastest", fast),
+                                                                                ("fewest pJ/bit", cheap)]
+        for what_cal, keys in (("measured", ("max_mcs_cal_td", "rate_cal_td_mbps", "power_cal_td")),
+                               ("IQcal lookup", ("max_mcs_cal", "rate_cal_mbps", "power_cal"))):
+            for what, r in best(rep["rows"], *keys) or []:
+                pw = r[keys[2]]
+                print(f"be rows at their calibrated cap ({what_cal}), {what}: {r['label']} MCS{r[keys[0]]} "
+                      f"{r[keys[1]]:.0f} Mb/s {pw['pj_per_bit']:.0f} pJ/bit "
+                      f"(decoder {pw['blocks'].get('decoder', {}).get('pj_per_bit', 0):.0f} of it)")
     print("\n== 2. cross-checks: analytic floor vs time-domain EVM (|Δ| ≤ 2 dB while the floor ≤ −8 dB and the CFO is "
           "caught), EvmBudget vs floor ==")
     for c in rep["cross_checks"]:

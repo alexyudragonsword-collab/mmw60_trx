@@ -4,6 +4,14 @@
 
 ## 未发布
 
+### be 行也在校准过的链上读时域（2026-12-05，ROADMAP A3“校准列”；用户定做）—— 数字动（numbers-move）：示例 04 §1b 与随包基线
+- **`LinkSim(cfg, frontend, chains=)`**：be 的链路可以接收外面校准好的一对链（以前只有 ay 有）。不传时行为不变；传入新建的链与不传逐位相同，测试守着（`tests/test_link.py`）。只对零中频链开放，拓扑 A 的链自己建、自己校准，传了报错。
+- **`compare.calibrated_td`**：同台表每个 be 行多一组字段 `td_cal_*` / `max_mcs_cal_td` / `rate_cal_td_mbps` / `power_cal_td`：零中频行在自己的链上真跑 wifitrx 序列（`calcheck.run_cal_at`，预设回退、不带 DPD），在校准过的链上读时域 EVM（flat、无噪声），与 ay 两行同一种读法；拓扑 A 的芯片建链时就校准，取它的时域读数。
+- **示例 04 §1b 用实跑的数**：表的左半是实跑，右半是 §1 的 IQcal 查表（留作对照），末列是两者之差。**只有 2.56 GHz（11be 80 MHz × 32）一行换档**：查表底板 −18.95 dB（MCS2、3459 Mb/s、272 pJ/bit），实跑 −20.85 dB（MCS3、4612 Mb/s、215 pJ/bit）；其余各行两种读法下都是 MCS3（PA 单独 −21.1 dB 封顶）。
+- **ay 对 be 的倍数**：实跑读法下 ay SC 对 be 最好的一行速率 1.0 倍、每比特省 1.1 倍（OFDM 1.0 / 1.1），即单天线上打平；查表读法下是 1.3 与 1.4（之前写的结论）。`cairn/ay.md` 开头、`cairn/comparison-table.md` §2c、README 随之改。
+- 表报告（`guiutil.table_report`）多一个键 `be_best_at_calibrated_cap_measured`，`table.td` 一组字段加了 `td_cal_*`；随包基线的同台表一份重算。页面没有改（还画查表读法；ROADMAP F）。
+- 示例 04 慢了约 12 s（每个零中频行跑一遍校准序列，1–3 s）。vendor 没动：spec_sources 的 pin 仍是 `65ff5e4`。
+
 ### 标准的 L-CEF 做成能单独拷走的模块（2026-11-25，mmw60_trx#89，jcas60 的请求；用户定“做吧”）—— 数字不动，指纹逐位相同
 - 新模块 `mmw60.ay.preamble`：802.11ad / ay 的 Golay 信道估计场（L-CEF，SC 与 OFDM 两种排法）、它前面要站的 128 码片循环前缀、π/2 码片旋转、以及说明这个场性质的那一个相关。**只 import numpy 与 `ay/golay.py`，不读规范表**：规范的数都是参数。
   本库自己的调用层是 `ay.edmg.l_cef` / `l_cef_prefix` / `golay_pair_128`（读 spec_sources 的 `dmg.golay_sequences`、`dmg.cef_golay_layout`）。

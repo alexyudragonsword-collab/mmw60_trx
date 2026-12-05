@@ -191,8 +191,9 @@ JOBS = {
                                        "12 steps per column, six columns"},
     "table": {"parts": ("table.analytic", "table.td", "table.lo", "table.ay"),
               "command": "python tools/gui_report.py table",
-              "example": "python examples/04_comparison_table.py", "report": "table", "seconds": [55, 106],
-              "seconds_note": "55 s alone on a 4-core container, with the sensitivity and LO-model sections; "
+              "example": "python examples/04_comparison_table.py", "report": "table", "seconds": [90, 106],
+              "seconds_note": "90 s alone on a 4-core container, with the sensitivity and LO-model sections and every "
+                              "zero-IF be row calibrated on its own chains (55 s before that, 2026-12-05); "
                               "106 s with three other jobs side by side before those sections existed"},
     "array": {"parts": ("array",), "command": "python tools/gui_report.py array",
               "example": "python examples/10_array_link_and_training.py", "report": "array",
@@ -511,7 +512,10 @@ BE_FIELDS = {
     "table.analytic+thresholds.be": ["dec_mcs", "dec_mcs_range", "dec_next_margin_db", "dec_required_snr_db",
                                      "dec_penalty_db", "dec_rate_mbps", "power_dec", "dec_mcs_cal", "dec_rate_cal_mbps",
                                      "power_dec_cal", "dec_mcs_cal_range", "dec_cal_next_margin_db"],
-    "table.td": ["td_evm_db", "td_delta_db", "td_ok", "dec_floor_db"],
+    "table.td": ["td_evm_db", "td_delta_db", "td_ok", "dec_floor_db",
+                 # the calibrated chain read as the ay rows are (compare.calibrated_td): time-domain
+                 "td_cal_evm_db", "td_cal_source", "td_cal_irr_db", "max_mcs_cal_td", "rate_cal_td_mbps",
+                 "power_cal_td", "usable_cal_td"],
     # the 802.11ay rows: every field is ``table.ay``'s; these also lean on the stored ay thresholds
     "table.ay+thresholds.ay": ["dec_mcs", "dec_mcs_cal", "dec_rate_mbps", "dec_rate_cal_mbps", "power_dec",
                                "power_dec_cal", "dec_margin_db"],
@@ -525,7 +529,7 @@ DISPLAY = {"floor_db": 1, "floor_cal_db": 1, "td_evm_db": 1, "td_delta_db": 1, "
            "rate_cal_mbps": 0, "dec_rate_mbps": 0, "dec_rate_cal_mbps": 0, "pj_per_bit": 0, "irr_cal_db": 1,
            "dec_next_margin_db": 2, "dec_cal_next_margin_db": 2, "dec_required_snr_db": 2, "dec_penalty_db": 2,
            "eirp_margin_db": 0, "ay_floor_db": 2, "cfo_subcarriers": 2, "terms_share_pct": 1, "pj_ratio": 2,
-           "ipn_dbc": 1, "pn_ici_db": 1}
+           "ipn_dbc": 1, "pn_ici_db": 1, "td_cal_evm_db": 2}
 
 
 def terms_share(terms_db: dict) -> dict:
@@ -706,12 +710,15 @@ def table_report(st: dict | None = None, *, time_domain: bool = True, quick: boo
         r.update(footing="ay", cfg_sha=config_sha(cfg_of[r["label"]]), seed=cfg_of[r["label"]].seed,
                  floor_raw_worst_db=max(r["floor_raw_db"].values()), floor_cal_worst_db=max(r["floor_cal_db"].values()))
         ay_rows.append(r)
-    best = None
-    be_cal = [r for r in rows if r["power_cal"] and r["cfo_captured"] and r["plan_ok"] is not False]
-    if be_cal:
-        fast = max(be_cal, key=lambda r: r["rate_cal_mbps"])
-        cheap = min(be_cal, key=lambda r: r["power_cal"]["pj_per_bit"])
-        best = {"fastest": fast["label"], "fewest_pj_per_bit": cheap["label"]}
+    def best_of(rate, power):
+        ok = [r for r in rows if r[power] and r["cfo_captured"] and r["plan_ok"] is not False]
+        if not ok:
+            return None
+        return {"fastest": max(ok, key=lambda r: r[rate])["label"],
+                "fewest_pj_per_bit": min(ok, key=lambda r: r[power]["pj_per_bit"])["label"]}
+    # the lookup (IQcal) reading, and the calibrated chain read as the ay rows are (ROADMAP A3, 2026-12-05)
+    best = best_of("rate_cal_mbps", "power_cal")
+    best_measured = best_of("rate_cal_td_mbps", "power_cal_td")
     return _json({
         "kind": "table", "study": st, "engine": ENGINE_BANNER, "time_domain": time_domain, "quick": quick,
         "front_end": front_end_report(fe, st),
@@ -721,7 +728,8 @@ def table_report(st: dict | None = None, *, time_domain: bool = True, quick: boo
         "rows": rows, "ay_rows": ay_rows,
         "pending": [dict(p, reason_zh=guitext.PENDING_ZH[p["reason"]]) for p in rep["pending"]],
         "matrix": rep["matrix"], "as_written": guitext.AS_WRITTEN,
-        "be_best_at_calibrated_cap": best, "coefficients": rep["coefficients"],
+        "be_best_at_calibrated_cap": best, "be_best_at_calibrated_cap_measured": best_measured,
+        "coefficients": rep["coefficients"],
         "sections": TABLE_SECTIONS,
         "sensitivity": sensitivity_report(sch, fe) if sensitivity else None,
         "lo_models": lo_models_report(st, time_domain=time_domain, quick=quick) if lo_models else None,
