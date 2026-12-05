@@ -9,7 +9,7 @@ import pytest
 
 from mmw60.config import ChannelConfig, liu2025_table2
 from mmw60.sim.curves import CurveSpec, run_curves, sweep_line
-from mmw60.sim.link import LinkSim, per_sweep, snr_at_per
+from mmw60.sim.link import LinkSim, evm_at, per_sweep, snr_at_per
 
 
 def _flat_ideal(k, mcs):
@@ -166,3 +166,46 @@ def test_c12_receiver_diagnostics_are_off_by_default_and_each_does_what_it_says(
     eht = zero_if_60ghz(k=4, mcs=4, standard="11be", bandwidth_hz=80e6).ideal()
     with pytest.raises(NotImplementedError, match="BCC"):
         LinkSim(dc.replace(eht, rx=dc.replace(eht.rx, hard_decision=True))).packet(20.0, np.random.default_rng(0))
+
+
+# ------------------------------------------------------------------ chains handed in (ROADMAP A3, calibration column)
+def _zero_if_row(label):
+    from mmw60 import compare
+    return next(s for s in compare.default_matrix() if s.label == label).cfg
+
+
+def test_chains_handed_in_fresh_change_no_bit():
+    """``chains=`` is only a door: given chains built exactly as the link would build them, every
+    sample of the packet is the same, bit for bit, as not giving any."""
+    import dataclasses as dc
+
+    from mmw60.config import ChannelConfig
+    from mmw60.frontend import Frontend60
+    cfg = dc.replace(_zero_if_row("be_upclocked 11ac 20M K=8 @60.48 GHz"), channel=ChannelConfig(model="flat"))
+    fe = Frontend60.from_config(cfg)
+    phy = cfg.upclocked()
+    own = LinkSim(cfg, frontend=fe)
+    given = LinkSim(cfg, frontend=fe, chains=fe.build_chains(phy.bandwidth_eff, phy.fs_eff))
+    assert (own.calibrated, given.calibrated) == (False, True)
+    assert own.pout_dbm == given.pout_dbm
+    a = own.packet(None, np.random.default_rng(3))
+    b = given.packet(None, np.random.default_rng(3))
+    assert (a.rx.evm_db, a.rx.cfo_hat_hz, a.rx.cfo_ltf_hz) == (b.rx.evm_db, b.rx.cfo_hat_hz, b.rx.cfo_ltf_hz)
+    assert np.array_equal(a.taps, b.taps) and a.pa_info == b.pa_info
+    assert evm_at(cfg, None, n_packets=1, frontend=fe)["evm_db"] == evm_at(
+        cfg, None, n_packets=1, frontend=fe, chains=fe.build_chains(phy.bandwidth_eff, phy.fs_eff))["evm_db"]
+
+
+def test_chains_are_refused_where_the_link_builds_its_own_or_has_none():
+    import dataclasses as dc
+
+    from mmw60.frontend import Frontend60
+    cfg = _zero_if_row("be_upclocked 11ac 20M K=8 @60.48 GHz")
+    fe = Frontend60.from_config(cfg)
+    wrong = fe.build_chains(cfg.upclocked().bandwidth_eff * 2, cfg.upclocked().fs_eff * 2)
+    with pytest.raises(ValueError, match="rate and bandwidth"):
+        LinkSim(cfg, frontend=fe, chains=wrong)
+    with pytest.raises(ValueError, match="zero-IF chain"):
+        LinkSim(_zero_if_row("be 11be 80M IF extender @60.48 GHz"), frontend=fe, chains=wrong)
+    with pytest.raises(ValueError, match="zero-IF chain"):
+        LinkSim(dc.replace(cfg, frontend=dc.replace(cfg.frontend, model="behavioural")), chains=wrong)

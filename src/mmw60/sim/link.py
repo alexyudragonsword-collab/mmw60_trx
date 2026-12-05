@@ -88,7 +88,16 @@ class PacketResult:
 class LinkSim:
     """Everything that does not change from packet to packet, built once.
     ``frontend`` may be passed in so two topologies share one instance
-    (iron rule 2); otherwise it is built from the config."""
+    (iron rule 2); otherwise it is built from the config.
+
+    ``chains``: a (tx, rx) pair built elsewhere — the chains wifitrx's
+    sequence calibrated (``calcheck.run_cal_at``, iron rule 4) — used in place
+    of fresh ones on the zero-IF chain (the same entry the 802.11ay link has,
+    ``sim.ay_link.AyLinkSim``).  The PA is trimmed to the back-off on this
+    waveform either way.  Not given, the link is what it always was:
+    ``tests/test_link.py`` holds that passing freshly built chains changes no
+    bit.  Topology A builds the chip's own chains (its calibration runs when
+    they are built) and the behavioural model has none: both refuse it."""
 
     def __new__(cls, cfg: Mmw60Config, frontend=None, **kw):
         # the 802.11ay waveforms run on the same plumbing with their own frame and
@@ -99,7 +108,7 @@ class LinkSim:
             return super().__new__(AyLinkSim)
         return super().__new__(cls)
 
-    def __init__(self, cfg: Mmw60Config, frontend=None):
+    def __init__(self, cfg: Mmw60Config, frontend=None, chains=None):
         from ..config import WAVEFORMS_BUILT
         if cfg.waveform not in WAVEFORMS_BUILT:
             raise NotImplementedError(f"waveform {cfg.waveform!r} is not built")
@@ -138,6 +147,11 @@ class LinkSim:
         self.pa = None
         self.frontend = None
         self.ifx = None
+        #: the chains were handed in calibrated (``chains=``), not built fresh here
+        self.calibrated = False
+        if chains is not None and (self.topology_a or self.model != "zero_if_chain"):
+            raise ValueError("chains= is for the zero-IF chain: topology A builds the chip's own, "
+                             "the behavioural model has none")
         if self.topology_a:
             from ..frontend import Frontend60
             from ..ifext import IfExtender
@@ -156,7 +170,13 @@ class LinkSim:
         else:
             from ..frontend import Frontend60
             self.frontend = frontend if frontend is not None else Frontend60.from_config(cfg)
-            self.tx, self.rx = self.frontend.build_chains(self.phy.bandwidth_eff, self.phy.fs_eff)
+            if chains is not None:
+                self.tx, self.rx = chains
+                if (self.tx.fs, self.tx.params.bandwidth_hz) != (self.phy.fs_eff, self.phy.bandwidth_eff):
+                    raise ValueError("the chains were not built for this row's rate and bandwidth")
+                self.calibrated = True
+            else:
+                self.tx, self.rx = self.frontend.build_chains(self.phy.bandwidth_eff, self.phy.fs_eff)
             # the operating point: PA average output at Psat − OBO for this waveform
             _, frame0 = self.transmit(np.random.default_rng(cfg.seed))
             self.pout_dbm = self.frontend.set_vga_for_obo(self.tx, frame0.x * DIGITAL_DRIVE_RMS)
@@ -389,9 +409,10 @@ def _bracket(per: list[float], target: float) -> list[int]:
 
 
 def evm_at(cfg: Mmw60Config, snr_db: float | None, n_packets: int = 3, seed: int | None = None,
-           frontend=None) -> dict:
-    """Mean EVM over a few packets (any base), the grid's time-domain reading."""
-    sim = LinkSim(cfg, frontend=frontend)
+           frontend=None, chains=None) -> dict:
+    """Mean EVM over a few packets (any base), the grid's time-domain reading.
+    ``chains``: calibrated chains to read it on (``LinkSim``)."""
+    sim = LinkSim(cfg, frontend=frontend, chains=chains)
     rng = np.random.default_rng(cfg.seed if seed is None else seed)
     rs = [sim.packet(snr_db, rng) for _ in range(n_packets)]
     e = np.array([r.rx.evm_db for r in rs])
