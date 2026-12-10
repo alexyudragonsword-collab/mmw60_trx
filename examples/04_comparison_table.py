@@ -112,11 +112,14 @@ def main(argv=None) -> int:
         # IRR, with the preset channel's ISI term in it): the comparison column, kept.
         be = [r for r in rep["rows"] if r["td_cal_evm_db"] is not None]
         if be:
+            n_pk = len(be[0]["td_cal_packets_db"])
             print("be rows on their calibrated chains, read as the ay rows are (time-domain EVM, flat, no noise; "
                   "zero-IF: wifitrx's sequence on the row's own chains at the preset back-off, no DPD; topology A: "
-                  "the chip's chains, calibrated as built), next to the IQcal lookup of section 1:")
+                  f"the chip's chains, calibrated as built; the mean of {n_pk} packets, assumed.cal_td_packets), "
+                  "next to the IQcal lookup of section 1:")
             print(f"  {'scheme':<46} {'meas IRR':>8} {'TD cal':>7} {'cap':>5} {'Mb/s':>5} {'pJ/bit':>6}  |  "
-                  f"{'IRR':>5} {'floor':>6} {'cap':>5} {'Mb/s':>5} {'pJ/bit':>6}  {'Δ':>5}")
+                  f"{'IRR':>5} {'floor':>6} {'cap':>5} {'Mb/s':>5} {'pJ/bit':>6}  {'Δ':>5}  |  "
+                  f"{'1st pkt':>7} {'min … max':>17}")
             for r in be:
                 irr = "as built" if r["td_cal_source"] == "chip_as_built" else f"{r['td_cal_irr_db']:.1f}"
                 cap_m = "—" if r["max_mcs_cal_td"] is None else f"MCS{r['max_mcs_cal_td']}"
@@ -125,11 +128,14 @@ def main(argv=None) -> int:
                 cap_l = "—" if r["max_mcs_cal"] is None else f"MCS{r['max_mcs_cal']}"
                 rate_l = "—" if r["rate_cal_mbps"] is None else f"{r['rate_cal_mbps']:.0f}"
                 pj_l = "—" if not r["power_cal"] else f"{r['power_cal']['pj_per_bit']:.0f}"
+                pk = r["td_cal_packets_db"]
                 print(f"  {r['label']:<46} {irr:>8} {r['td_cal_evm_db']:7.2f} {cap_m:>5} {rate_m:>5} {pj_m:>6}  |  "
                       f"{r['irr_cal_db']:5.1f} {r['floor_cal_db']:6.2f} {cap_l:>5} {rate_l:>5} {pj_l:>6}  "
-                      f"{r['td_cal_evm_db'] - r['floor_cal_db']:+5.2f}")
+                      f"{r['td_cal_evm_db'] - r['floor_cal_db']:+5.2f}  |  {pk[0]:7.2f} {min(pk):7.2f} … {max(pk):7.2f}")
             print("  (Δ = TD cal − lookup floor; the lookup takes the IRR of the widest bandwidth example 03 measured "
-                  "at or below the row's and carries the preset channel's ISI beyond the GI, the TD reading is flat)")
+                  "at or below the row's and carries the preset channel's ISI beyond the GI, the TD reading is flat; "
+                  "1st pkt = the single packet this column read until 2026-12-10, min … max = the packets' spread: "
+                  "the sensitivity to assumed.cal_td_packets)")
 
         def best(rows, cap, rate, power):
             ok = [r for r in rows if r[power] and r["cfo_captured"] and r["plan_ok"] is not False]
@@ -195,7 +201,8 @@ def main(argv=None) -> int:
     print("\n== 4b. the decoder's cap: the EVM floor as one more noise term against the measured ideal PER thresholds "
           "(data/spec/per_thresholds.yaml); reachable while -floor >= threshold + margin ==")
     print(f"{'scheme':<44} {'floor':>6} {'conf':>5} {'dec':>6} {'next':>6} {'T[dB]':>6} {'SNRreq':>6} {'costs':>6} "
-          f"{'dec-cal':>7} {'next':>6} {'Mb/s':>6} {'pJ/bit':>7}")
+          f"{'dec-cal':>7} {'next':>6} {'Mb/s':>6} {'pJ/bit':>7}  |  {'TD cal':>7} {'+ISI':>7} {'dec':>6} {'next':>6} "
+          f"{'Mb/s':>6} {'pJ/bit':>7}")
     for r in rep["rows"]:
         g = lambda v, fmt: "    —" if v is None else fmt.format(v)  # noqa: E731
         thr = None if r["dec_mcs"] is None else r["dec_required_snr_db"] - r["dec_penalty_db"]
@@ -204,9 +211,23 @@ def main(argv=None) -> int:
               f"{format_cap(r['dec_mcs'], r['dec_mcs_range']):>6} {g(r['dec_next_margin_db'], '{:+6.2f}'):>6} "
               f"{g(thr, '{:6.2f}'):>6} {g(r['dec_required_snr_db'], '{:6.2f}'):>6} {g(r['dec_penalty_db'], '{:6.2f}'):>6} "
               f"{format_cap(r['dec_mcs_cal'], r['dec_mcs_cal_range']):>7} {g(r['dec_cal_next_margin_db'], '{:+6.2f}'):>6} "
-              f"{g(r['dec_rate_mbps'], '{:6.0f}'):>6} {pjd}")
+              f"{g(r['dec_rate_mbps'], '{:6.0f}'):>6} {pjd}  |  {g(r['td_cal_evm_db'], '{:7.2f}'):>7} "
+              f"{g(r['dec_floor_cal_td_db'], '{:7.2f}'):>7} "
+              f"{format_cap(r['dec_mcs_cal_td'], r['dec_mcs_cal_td_range']):>6} "
+              f"{g(r['dec_cal_td_next_margin_db'], '{:+6.2f}'):>6} {g(r['dec_rate_cal_td_mbps'], '{:6.0f}'):>6} "
+              f"{'      —' if not r['power_dec_cal_td'] else format(r['power_dec_cal_td']['pj_per_bit'], '7.0f')}")
     print("floor = the worse of the analytic floor and the time-domain EVM of table 1 (the analytic sum is optimistic once the "
           "IQ image is no small perturbation; dec-cal has only the analytic floor at the calibrated IRR)")
+    print("right of the bar: the decoder's cap over the floor measured on the calibrated chain (TD cal of section 1b; "
+          "+ISI = that reading, which is flat, with the preset channel's tail beyond the GI added in power: the floor "
+          "the decoder is asked about), the margin to the next MCS, and the rate and pJ/bit at that cap; dec-cal left "
+          "of it is the lookup, kept for comparison")
+    flat = [f"{r['label']}: MCS{r['dec_mcs_cal_td_flat']} without it, "
+            f"{format_cap(r['dec_mcs_cal_td'], r['dec_mcs_cal_td_range'])} with"
+            for r in rep["rows"] if r["dec_mcs_cal_td"] is not None
+            and (r["dec_mcs_cal_td_flat"] != r["dec_mcs_cal_td"]
+                 or r["dec_mcs_cal_td_range"][0] != r["dec_mcs_cal_td_range"][1])]
+    print("  the ISI term's part in it (rows whose cap, or whose cap's range, it moves): " + ("; ".join(flat) or "none"))
     print("conf = the transmitter-conformance cap of table 1 (floor 3 dB under the standard's TX-EVM limit); dec = what the "
           "decoder carries; the rate and pJ/bit here are at the decoder cap (table 1 and 4 stay at the conformance cap)")
     print("MCS5–6 = the cap with every threshold at the upper / lower end of its 95 % interval (counting statistics "

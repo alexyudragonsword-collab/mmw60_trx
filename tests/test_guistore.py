@@ -373,12 +373,16 @@ def test_the_baseline_be_rows_on_their_calibrated_chains_are_the_accepted_exampl
         irr = "as built" if r["td_cal_source"] == "chip_as_built" else f"{r['td_cal_irr_db']:.1f}"
         pm = dash(r["power_cal_td"] and r["power_cal_td"]["pj_per_bit"], "{:.0f}")
         pl = dash(r["power_cal"] and r["power_cal"]["pj_per_bit"], "{:.0f}")
+        pk = r["td_cal_packets_db"]
         want = (f"  {r['label']:<46} {irr:>8} {r['td_cal_evm_db']:7.2f} {dash(r['max_mcs_cal_td'], 'MCS{}'):>5} "
                 f"{dash(r['rate_cal_td_mbps'], '{:.0f}'):>5} {pm:>6}  |  {r['irr_cal_db']:5.1f} "
                 f"{r['floor_cal_db']:6.2f} {dash(r['max_mcs_cal'], 'MCS{}'):>5} "
                 f"{dash(r['rate_cal_mbps'], '{:.0f}'):>5} "
-                f"{pl:>6}  {r['td_cal_evm_db'] - r['floor_cal_db']:+5.2f}")
+                f"{pl:>6}  {r['td_cal_evm_db'] - r['floor_cal_db']:+5.2f}  |  "
+                f"{pk[0]:7.2f} {min(pk):7.2f} … {max(pk):7.2f}")
         assert ln == want
+        # the reading is the mean of its packets (2026-12-10); one packet was this column until then
+        assert len(pk) == 12 and min(pk) < r["td_cal_evm_db"] < max(pk)
     # the one row whose tier the reading moves, both ways, and the best lines that follow from it
     top = next(r for r in rows if r["label"] == "be_upclocked 11be 80M K=32 @60.48 GHz")
     assert (top["max_mcs_cal_td"], top["max_mcs_cal"]) == (3, 2)
@@ -390,6 +394,58 @@ def test_the_baseline_be_rows_on_their_calibrated_chains_are_the_accepted_exampl
         assert best["fastest"] == best["fewest_pj_per_bit"] == top["label"]
         assert any(ln.startswith(f"be rows at their calibrated cap ({what}), fastest and fewest pJ/bit: {top['label']}")
                    for ln in text)
+
+
+def test_the_baseline_decoder_caps_over_the_measured_floor_are_the_accepted_example_04_columns():
+    """ROADMAP A3 (2026-12-10): the decoder's cap over the floor measured on the calibrated chain,
+    as example 04 section 4b prints it right of the bar, and what it moved against the lookup."""
+    rep = BASELINE["table"]["report"]
+    rows = rep["rows"]
+    text = (EXPECTED / "04_comparison_table.txt").read_text(encoding="utf-8").splitlines()
+    start = next(i for i, ln in enumerate(text) if ln.startswith("== 4b. the decoder's cap"))
+    lines = text[start + 2:start + 2 + len(rows)]
+    dash = lambda v, f: "—" if v is None else f.format(v)                                        # noqa: E731
+    for ln, r in zip(lines, rows):
+        assert ln.startswith(r["label"])
+        pj = dash(r["power_dec_cal_td"] and r["power_dec_cal_td"]["pj_per_bit"], "{:7.0f}")
+        want = (f"  |  {r['td_cal_evm_db']:7.2f} {dash(r['dec_floor_cal_td_db'], '{:7.2f}'):>7} "
+                f"{dash(r['dec_cap_cal_td_display'], '{}'):>6} {dash(r['dec_cal_td_next_margin_db'], '{:+6.2f}'):>6} "
+                f"{dash(r['dec_rate_cal_td_mbps'], '{:6.0f}'):>6} {pj:>7}")
+        assert ln.endswith(want), (ln, want)
+    by = {r["label"]: r for r in rows}
+    caught = [r for r in rows if r["cfo_captured"]]
+    assert len(rows) == 19 and len(caught) == 18
+    assert [r["label"] for r in rows if r["dec_mcs_cal_td"] is None] == ["be_upclocked 11ac 20M K=1 @60.48 GHz"]
+    # every 11ac row carries MCS4, every 11be row MCS6: the lookup had six of the nine 11be rows at MCS5 or MCS5–6
+    assert {(r["standard"], r["dec_mcs_cal_td"]) for r in caught} == {("11ac", 4), ("11be", 6)}
+    moved = {r["label"]: (r["dec_cap_cal_display"], r["dec_cap_cal_td_display"]) for r in caught
+             if r["dec_cap_cal_display"] != r["dec_cap_cal_td_display"]}
+    assert moved == {
+        "be 11be 80M IF extender @60.48 GHz": ("MCS5", "MCS6"),
+        "be_upclocked 11be 80M K=4 IF extender @60.48 GHz": ("MCS5–6", "MCS6"),
+        "be 11be 80M K=1 @6 GHz (WiFi 7 chain)": ("MCS5–6", "MCS6"),
+        "be_upclocked 11be 80M K=4 @60.48 GHz": ("MCS5–6", "MCS6"),
+        "be_upclocked 11be 80M K=32 @60.48 GHz": ("MCS5", "MCS5–6"),
+        "be 11be 320M IF extender @60.48 GHz": ("MCS5", "MCS6"),
+        "be 11be 320M IF ext. PA bypass @60.48 GHz": ("MCS5", "MCS6")}
+    # the channel's tail beyond the GI is in the floor the decoder is asked about; it is the 2.56 GHz row's
+    # whole story: 1.2 dB of floor, and the cap from clear of the MCS6 line to 0.01 dB over it
+    top = by["be_upclocked 11be 80M K=32 @60.48 GHz"]
+    assert top["dec_floor_cal_td_db"] - top["td_cal_evm_db"] == pytest.approx(1.16, abs=0.02)
+    assert (top["dec_mcs_cal_td_flat"], top["dec_mcs_cal_td"], top["dec_mcs_cal_td_range"]) == (6, 6, [5, 6])
+    on_a_line = [r["label"] for r in caught if r["dec_mcs_cal_td_range"][0] != r["dec_mcs_cal_td_range"][1]]
+    assert on_a_line == [top["label"]]
+    assert [r["label"] for r in caught if r["dec_mcs_cal_td_flat"] != r["dec_mcs_cal_td"]] == []
+    for r in caught:
+        tail = r["dec_floor_cal_td_db"] - r["td_cal_evm_db"]
+        assert (tail > 1.0) == (r["bw_eff_hz"] == 2.56e9 or r["label"].startswith("be_upclocked 11ac 20M K=32 @")), r
+        assert tail < 0.05 or tail > 1.0
+        assert (r["power_dec_cal_td"]["bit_rate_bps"] == r["dec_rate_cal_td_mbps"] * 1e6
+                and r["dec_mcs_cal_td"] >= r["max_mcs_cal_td"])
+    assert top["dec_rate_cal_td_mbps"] == pytest.approx(10376, abs=1)
+    assert round(top["power_dec_cal_td"]["pj_per_bit"]) == 100
+    note = f"{top['label']}: MCS6 without it, MCS5–6 with"
+    assert any("the ISI term's part in it" in ln and note in ln for ln in text)
 
 
 def test_the_baseline_lo_models_are_the_accepted_example_04_section():

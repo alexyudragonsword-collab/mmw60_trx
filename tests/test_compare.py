@@ -157,6 +157,79 @@ def test_rows_cross_check_and_the_uncaught_cfo_row_is_flagged():
         assert r["power_dec"]["pj_per_bit"] <= r["power"]["pj_per_bit"] * 1.001
 
 
+def test_the_calibrated_reading_is_the_mean_of_its_packets_and_the_decoder_cap_stands_on_it():
+    """ROADMAP A3 (2026-12-10): the calibrated chain is read over ``assumed.cal_td_packets`` packets
+    and the decoder's cap is taken over that measured floor, next to the cap over the lookup."""
+    from mmw60.frontend.grid import data_rate_bps, decoder_cap
+    zero_if, as_built, stuck, wide = (
+        "be_upclocked 11ac 20M K=4 @60.48 GHz", "be 11ac 20M IF extender @60.48 GHz",
+        "be_upclocked 11ac 20M K=1 @60.48 GHz", "be_upclocked 11ac 20M K=32 @60.48 GHz")
+    sch = [s for s in MATRIX if s.label in (zero_if, as_built, stuck, wide)]
+    fe = Frontend60.from_config(zero_if_60ghz(k=8))
+    by = {r["label"]: r for r in compare.build(sch, fe, time_domain=True)["rows"]}
+    n = spec.value("assumed.cal_td_packets")
+    assert n == compare.cal_td_packets() == 12 and spec.all_entries()["assumed.cal_td_packets"].source == "assumed"
+    margin = spec.value("assumed.decoder_cap_margin_db")
+    for lab in (zero_if, as_built, wide):
+        r, cfg = by[lab], next(s.cfg for s in sch if s.label == lab)
+        pk = np.array(r["td_cal_packets_db"])
+        assert len(pk) == n and len(set(pk)) == n                  # twelve different packets, not one twelve times
+        assert r["td_cal_evm_db"] == pytest.approx(10 * np.log10(np.mean(10 ** (pk / 10))), abs=1e-12)
+        assert pk.min() < r["td_cal_evm_db"] < pk.max()
+        # the decoder's cap over the measured floor: decoder_cap on that number, priced at its own rate
+        # ... which is the reading plus the channel's tail beyond the GI, the one term a flat run cannot contain
+        isi = r["terms_db"]["isi"]
+        assert r["dec_floor_cal_td_db"] == compare.calibrated_decoder_floor_db(r["td_cal_evm_db"], isi)
+        assert r["dec_floor_cal_td_db"] == pytest.approx(
+            10 * np.log10(10 ** (r["td_cal_evm_db"] / 10) + 10 ** (isi / 10)), abs=1e-12)
+        d = decoder_cap(r["dec_floor_cal_td_db"], cfg.phy.standard, cfg.phy.bandwidth_hz, margin)
+        assert r["dec_mcs_cal_td_flat"] == decoder_cap(r["td_cal_evm_db"], cfg.phy.standard, cfg.phy.bandwidth_hz,
+                                                       margin)["mcs"]
+        assert (r["dec_mcs_cal_td"], r["dec_cal_td_next_margin_db"]) == (d["mcs"], d["next_margin_db"])
+        assert tuple(r["dec_mcs_cal_td_range"]) == tuple(d["mcs_range"])
+        assert r["dec_mcs_cal_td"] >= r["max_mcs_cal_td"]          # never below the conformance cap there
+        rate = data_rate_bps(cfg.phy.standard, cfg.phy.bandwidth_hz, d["mcs"], cfg.upclocked().t_symbol_eff)
+        assert r["dec_rate_cal_td_mbps"] == rate / 1e6 == r["power_dec_cal_td"]["bit_rate_bps"] / 1e6
+        # not the lookup's: the two floors differ, so do the margins (measured -2.12 / -1.98 / -2.34 against
+        # -1.90 / -2.22 / -2.38)
+        assert r["dec_cal_td_next_margin_db"] != r["dec_cal_next_margin_db"]
+        assert r["dec_cal_td_next_margin_db"] - r["dec_cal_next_margin_db"] == pytest.approx(
+            r["floor_cal_db"] - r["dec_floor_cal_td_db"], abs=1e-9)
+    z, a = by[zero_if], by[as_built]
+    # measured 2026-12-10: -19.81 dB over 12 packets, the first one -19.22 and the worst of the twelve
+    # (tools/diag_a3_readings_sign.py reads the same numbers)
+    assert z["td_cal_evm_db"] == pytest.approx(-19.81, abs=0.02)
+    assert z["td_cal_packets_db"][0] == max(z["td_cal_packets_db"]) == pytest.approx(-19.22, abs=0.02)
+    assert (z["td_cal_source"], a["td_cal_source"]) == ("run_cal_at", "chip_as_built")
+    # topology A's chip is calibrated as it is built: its first packet is the uncalibrated column's reading,
+    # and that column still reads one packet, the same one a one-packet run returns
+    assert a["td_cal_packets_db"][0] == a["td_evm_db"]
+    for lab in (zero_if, as_built):
+        cfg = next(s.cfg for s in sch if s.label == lab)
+        assert by[lab]["td_evm_db"] == evm_at(dc.replace(cfg, channel=FLAT), None, n_packets=1, frontend=fe)["evm_db"]
+    # a row whose CFO is not caught has a reading and no cap on it
+    s_ = by[stuck]
+    assert s_["td_cal_evm_db"] > 0 and len(s_["td_cal_packets_db"]) == n and not s_["cfo_captured"]
+    assert s_["dec_mcs_cal_td"] is None and s_["dec_cal_td_next_margin_db"] is None and s_["power_dec_cal_td"] is None
+    assert s_["dec_floor_cal_td_db"] is None and s_["dec_mcs_cal_td_flat"] is None
+    # the term in numbers: nothing where it is absent or far down, 1.2 dB of floor where it is -25.9 dB (2.56 GHz)
+    tail = compare.calibrated_decoder_floor_db
+    assert tail(-20.80, None) == tail(-20.80, -np.inf) == -20.80
+    assert tail(-20.80, -134.5) == pytest.approx(-20.80, abs=1e-9)
+    assert tail(-20.80, -25.92) == pytest.approx(-19.64, abs=0.005)
+    # on the 640 MHz row the tail is in the floor the cap stands on: -20.74 read, -19.59 asked about (measured)
+    w = by[wide]
+    assert w["terms_db"]["isi"] == pytest.approx(-25.92, abs=0.01)
+    assert w["td_cal_evm_db"] == pytest.approx(-20.74, abs=0.03)
+    assert w["dec_floor_cal_td_db"] == pytest.approx(-19.59, abs=0.03)
+    assert w["dec_floor_cal_td_db"] - w["td_cal_evm_db"] == pytest.approx(1.15, abs=0.02)
+    # without the time-domain run there is no measured floor and nothing built on it
+    ana = compare.build([s for s in sch if s.label == zero_if], fe, time_domain=False)["rows"][0]
+    for f in ("td_cal_evm_db", "td_cal_packets_db", "dec_floor_cal_td_db", "dec_mcs_cal_td", "dec_mcs_cal_td_flat",
+              "dec_mcs_cal_td_range", "dec_cal_td_next_margin_db", "dec_rate_cal_td_mbps", "power_dec_cal_td"):
+        assert ana[f] is None, f
+
+
 def test_measured_irr_lookup_takes_the_largest_bandwidth_not_above():
     table = {float(k): float(v) for k, v in spec.value("derived.irr_after_cal_measured_db").items()}
     assert sorted(table) == [20e6, 80e6, 160e6, 320e6, 640e6, 2560e6]

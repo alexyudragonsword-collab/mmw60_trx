@@ -204,7 +204,8 @@ def test_a_knob_a_part_does_not_read_leaves_its_numbers_alone():
 
 def test_parts_form_a_chain_and_every_job_names_existing_parts():
     assert g.closure("table.analytic") == ["calibration.be", "thresholds.be", "table.analytic"]
-    assert g.closure("table.td") == ["table.td"]
+    # the time-domain part asks the stored thresholds since 2026-12-10 (the decoder's cap over the measured floor)
+    assert g.closure("table.td") == ["thresholds.be", "table.td"]
     for job in g.JOBS.values():
         assert set(job["parts"]) <= set(g.PARTS)
     assert {p.id for p in g.PARTS.values() if p.job is None} == set(g.STORED)
@@ -757,6 +758,43 @@ def test_lo_models_report_puts_each_model_on_its_own_front_end_and_ignores_the_f
     assert [m["is_preset_model"] for m in rep["models"]] == [True] + [False] * (len(models) - 1)
     assert set(rep["base"]) == {"zh", "en"}
     json.dumps(rep, allow_nan=False)
+
+
+def test_the_decoder_cap_over_the_measured_floor_is_the_time_domain_parts_and_leans_on_the_be_thresholds():
+    """ROADMAP A3 (2026-12-10): the fields are declared where they are computed, so a page can say
+    which stored result each one is from and an assembled table takes them from the full run."""
+    assert g.PARTS["table.td"].upstream == ("thresholds.be",)
+    group = g.BE_FIELDS["table.td+thresholds.be"]
+    assert {"dec_mcs_cal_td", "dec_mcs_cal_td_range", "dec_cal_td_next_margin_db", "dec_rate_cal_td_mbps",
+            "power_dec_cal_td", "dec_cap_cal_td_display", "dec_mcs_cal_td_flat"} == set(group)
+    assert {"td_cal_packets_db", "dec_floor_cal_td_db"} <= set(g.BE_FIELDS["table.td"])
+    assert g.TD_ROW_FIELDS == g.BE_FIELDS["table.td"] + group and len(set(g.TD_ROW_FIELDS)) == len(g.TD_ROW_FIELDS)
+    # no field is claimed by the analytic part and the time-domain part at once
+    analytic = {f for k, v in g.BE_FIELDS.items() if k.startswith("table.analytic") for f in v}
+    assert not analytic & set(g.TD_ROW_FIELDS)
+    # every field a compare row gains from the time-domain run is declared (so ``assemble_table`` carries it)
+    B4 = "be_upclocked 11ac 20M K=4 @60.48 GHz"
+    full = g.table_report(labels=[B4], ay=False)["rows"][0]
+    ana = g.table_report(labels=[B4], ay=False, time_domain=False)["rows"][0]
+    gained = {k for k in full if full[k] != ana[k]}
+    assert gained and set(group) <= gained
+    # dec_mcs & co. are the analytic part's by declaration; a full run takes the worse of the two floors for them
+    assert gained <= set(g.TD_ROW_FIELDS) | set(g.BE_FIELDS["table.analytic+thresholds.be"]), gained
+    assert full["dec_cap_cal_td_display"] == f"MCS{full['dec_mcs_cal_td']}" and ana["dec_cap_cal_td_display"] is None
+    # an analytic-only base takes them, all of them, from the stored full run
+    out = g.assemble_table({"table.analytic": {"rows": [ana], "time_domain": False},
+                            "table.td": {"rows": [full], "time_domain": True}})
+    row = out["rows"][0]
+    assert all(row[f] == full[f] for f in g.TD_ROW_FIELDS) and row["dec_mcs_cal_td"] is not None
+    # stale when a receiver knob moves the thresholds; an envelope from before the part had this upstream
+    # (no record of the thresholds it was built on) reads stale until the table is run again
+    assert g.field_states(g.freshness({}))["table.td+thresholds.be"] == "fresh"
+    assert g.field_states(g.freshness({"phy.packet_bytes": 1000}))["table.td+thresholds.be"] == "stale"
+    env = g.envelopes_of(g.job_result("table", {}, {"rows": []}))["table.td"]
+    assert env["upstream"] == {"thresholds.be": g.signature("thresholds.be", {})}
+    assert g.freshness({}, {"table.td": env})["table.td"]["state"] == "fresh"
+    old = g.freshness({}, {"table.td": dict(env, upstream={})})["table.td"]
+    assert old["state"] == "stale" and old["changed"] == [] and old["upstream"] == ["thresholds.be"]
 
 
 def test_the_ay_rows_lean_on_the_stored_ay_thresholds_for_their_decoder_cap():

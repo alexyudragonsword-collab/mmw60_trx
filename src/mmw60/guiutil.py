@@ -164,7 +164,9 @@ PARTS = {p.id: p for p in (
          "comparison table, analytic columns (floors, both caps, rates, pJ/bit)",
          _S - {"phy.packet_bytes", "rx.ce_smooth_auto", "rx.ce_smooth_tones", "rx.cpe_window_symbols"},
          ("calibration.be", "thresholds.be"), "table"),
-    Part("table.td", "同台表 · 时域核对列", "comparison table, time-domain cross-check column", _S, (), "table"),
+    # the decoder cap over the measured calibrated floor reads the stored thresholds (2026-12-10)
+    Part("table.td", "同台表 · 时域核对列", "comparison table, time-domain cross-check column", _S,
+         ("thresholds.be",), "table"),
     # each LO model sits on a front end of its own, so the form's LO knobs never reach this section
     # (``lo_models_report`` drops them from the study before it builds anything)
     Part("table.lo", "同台表 · 本振模型并排", "comparison table, the LO models side by side",
@@ -514,12 +516,21 @@ BE_FIELDS = {
                                      "power_dec_cal", "dec_mcs_cal_range", "dec_cal_next_margin_db"],
     "table.td": ["td_evm_db", "td_delta_db", "td_ok", "dec_floor_db",
                  # the calibrated chain read as the ay rows are (compare.calibrated_td): time-domain
-                 "td_cal_evm_db", "td_cal_source", "td_cal_irr_db", "max_mcs_cal_td", "rate_cal_td_mbps",
-                 "power_cal_td", "usable_cal_td"],
+                 # EVM, the mean of assumed.cal_td_packets packets (each one in td_cal_packets_db)
+                 "td_cal_evm_db", "td_cal_packets_db", "td_cal_source", "td_cal_irr_db", "max_mcs_cal_td",
+                 "rate_cal_td_mbps", "power_cal_td", "usable_cal_td",
+                 # that reading with the channel's tail added: the floor the decoder's cap starts from
+                 "dec_floor_cal_td_db"],
+    # the decoder's cap over that measured floor: the time-domain part's, and the stored thresholds'
+    "table.td+thresholds.be": ["dec_mcs_cal_td", "dec_mcs_cal_td_range", "dec_cal_td_next_margin_db",
+                               "dec_rate_cal_td_mbps", "power_dec_cal_td", "dec_cap_cal_td_display",
+                               "dec_mcs_cal_td_flat"],
     # the 802.11ay rows: every field is ``table.ay``'s; these also lean on the stored ay thresholds
     "table.ay+thresholds.ay": ["dec_mcs", "dec_mcs_cal", "dec_rate_mbps", "dec_rate_cal_mbps", "power_dec",
                                "power_dec_cal", "dec_margin_db"],
 }
+#: every row field the time-domain part's report owns (``assemble_table`` takes them from it)
+TD_ROW_FIELDS = BE_FIELDS["table.td"] + BE_FIELDS["table.td+thresholds.be"]
 #: which part each section of the table is drawn from (a page names the stored result per section
 #: from this and the host's ``part_results``)
 TABLE_SECTIONS = {"rows": "table.analytic", "sensitivity": "table.analytic", "time_domain_column": "table.td",
@@ -529,7 +540,8 @@ DISPLAY = {"floor_db": 1, "floor_cal_db": 1, "td_evm_db": 1, "td_delta_db": 1, "
            "rate_cal_mbps": 0, "dec_rate_mbps": 0, "dec_rate_cal_mbps": 0, "pj_per_bit": 0, "irr_cal_db": 1,
            "dec_next_margin_db": 2, "dec_cal_next_margin_db": 2, "dec_required_snr_db": 2, "dec_penalty_db": 2,
            "eirp_margin_db": 0, "ay_floor_db": 2, "cfo_subcarriers": 2, "terms_share_pct": 1, "pj_ratio": 2,
-           "ipn_dbc": 1, "pn_ici_db": 1, "td_cal_evm_db": 2}
+           "ipn_dbc": 1, "pn_ici_db": 1, "td_cal_evm_db": 2, "td_cal_packets_db": 2,
+           "dec_rate_cal_td_mbps": 0, "dec_cal_td_next_margin_db": 2, "dec_floor_cal_td_db": 2}
 
 
 def terms_share(terms_db: dict) -> dict:
@@ -702,6 +714,7 @@ def table_report(st: dict | None = None, *, time_domain: bool = True, quick: boo
                  td_delta_db=c.get("td_delta_db"), td_ok=c.get("td_ok"), budget_delta_db=c.get("budget_delta_db"),
                  dec_cap_display=_cap_display(r["dec_mcs"], r["dec_mcs_range"]),
                  dec_cap_cal_display=_cap_display(r["dec_mcs_cal"], r["dec_mcs_cal_range"]),
+                 dec_cap_cal_td_display=_cap_display(r["dec_mcs_cal_td"], r["dec_mcs_cal_td_range"]),
                  cfg_sha=config_sha(cfg_of[r["label"]]), seed=cfg_of[r["label"]].seed)
         rows.append(r)
     ay_rows = []
@@ -791,7 +804,7 @@ def assemble_table(by_part: dict) -> dict | None:
 
     One report for all four is returned as it is.  Otherwise the analytic part's report is the
     base (its rows, its header, its sensitivity section); each row's time-domain fields
-    (``BE_FIELDS["table.td"]``) come from the time-domain part's report, the LO-model section from
+    (``TD_ROW_FIELDS``) come from the time-domain part's report, the LO-model section from
     the LO part's, the 802.11ay rows from theirs.  So an analytic-only run for the form on screen
     shows new analytic columns next to the last full run's time-domain column, LO section and
     802.11ay rows — which ``freshness`` marks stale per part.  Nothing is recomputed and nothing
@@ -824,7 +837,7 @@ def assemble_table(by_part: dict) -> dict | None:
         src = td_rows.get(r["label"])
         r = dict(r)
         if src is not r:
-            for f in BE_FIELDS["table.td"]:
+            for f in TD_ROW_FIELDS:
                 r[f] = None if src is None else src.get(f)
         if preview:
             delta = None if src is None else src.get("td_delta_db")

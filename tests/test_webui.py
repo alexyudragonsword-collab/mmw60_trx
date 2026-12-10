@@ -193,7 +193,7 @@ def _canned_runner(job, st, params, emit, cancelled=None):
     cal = params.get("calibration")
     report = base["report"]
     if job == "table_analytic":                 # what an analytic-only run returns: no time-domain column, no ay rows
-        td = g.BE_FIELDS["table.td"]
+        td = g.TD_ROW_FIELDS
         report = dict(report, time_domain=False, ay_rows=[], lo_models=None,
                       rows=[{k: (None if k in td else v) for k, v in r.items()} for r in report["rows"]])
     out = g.job_result(job, st, report, seconds=0.9,

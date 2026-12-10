@@ -289,13 +289,29 @@ class Row:
     #: chip is calibrated as its chains are built, so its reading is ``td_evm_db``.  Time-domain only
     #: (None without it).  The ``*_cal`` fields above stay the lookup: the analytic sum with example
     #: 03's measured IRR, the comparison column
+    #: Since 2026-12-10 the reading is the mean over ``assumed.cal_td_packets`` packets
+    #: (``td_cal_packets_db`` keeps each one): a single packet scatters by 0.5-0.9 dB on a 56-tone base
     td_cal_evm_db: float | None = None
+    td_cal_packets_db: list | None = None
     td_cal_source: str | None = None
     td_cal_irr_db: float | None = None          # min(tx_iq, rx_iq) of that run (zero-IF rows)
     max_mcs_cal_td: int | None = None
     rate_cal_td_mbps: float | None = None
     power_cal_td: dict | None = None
     usable_cal_td: bool | None = None
+    #: the decoder's cap over that measured floor, its range and margin to the next MCS, the rate and
+    #: the power blocks there.  The floor the decoder is asked about (``dec_floor_cal_td_db``) is the
+    #: measured reading plus the one term a flat run cannot contain, the channel's tail beyond the GI
+    #: (``calibrated_decoder_floor_db``); ``dec_mcs_cal_td_flat`` is the cap without that term, the
+    #: sensitivity to adding it.  ``dec_mcs_cal`` stays the cap over the looked-up analytic floor,
+    #: the comparison column
+    dec_floor_cal_td_db: float | None = None
+    dec_mcs_cal_td: int | None = None
+    dec_mcs_cal_td_flat: int | None = None
+    dec_mcs_cal_td_range: tuple | None = None
+    dec_cal_td_next_margin_db: float | None = None
+    dec_rate_cal_td_mbps: float | None = None
+    power_dec_cal_td: dict | None = None
 
     @property
     def label(self) -> str:
@@ -410,8 +426,12 @@ def evaluate_scheme(s: Scheme, fe: Frontend60, coeffs: PowerCoefficients | None 
         row.power_cal = power_report(cfg, fe, rate_cal, coeffs, phy, mcs_index=mcs_cal).as_dict()
     if time_domain:
         flat = dc.replace(cfg, channel=ChannelConfig(model="flat"))
-        row.td_evm_db = evm_at(flat, None, n_packets=1, frontend=fe)["evm_db"]
-        calibrated_td(row, cfg, fe, coeffs, phy, plan_ok)
+        # topology A's chip is calibrated as its chains are built: one build serves the single
+        # packet this column has always read and the packets the calibrated reading averages
+        as_built = cfg.topology == "if_extender"
+        raw = evm_at(flat, None, n_packets=cal_td_packets() if as_built else 1, frontend=fe)
+        row.td_evm_db = _mean_evm_db(raw["evm_db_packets"][:1])
+        calibrated_td(row, cfg, fe, coeffs, phy, plan_ok, raw["evm_db_packets"] if as_built else None)
     if cfg.coded:
         row.dec_floor_db = decoder_floor_db(a["floor_db"], row.td_evm_db, bool(a["cfo_captured"]))
         d = decoder_cap(row.dec_floor_db, cfg.phy.standard, cfg.phy.bandwidth_hz, dec_margin_db)
@@ -428,33 +448,80 @@ def evaluate_scheme(s: Scheme, fe: Frontend60, coeffs: PowerCoefficients | None 
             r_dec_cal = data_rate_bps(cfg.phy.standard, cfg.phy.bandwidth_hz, d_cal["mcs"], phy.t_symbol_eff)
             row.dec_rate_cal_mbps = r_dec_cal / 1e6
             row.power_dec_cal = power_report(cfg, fe, r_dec_cal, coeffs, phy, mcs_index=d_cal["mcs"]).as_dict()
+        if row.td_cal_evm_db is not None and a["cfo_captured"]:
+            # the same cap over the floor the calibrated chain was measured to have
+            row.dec_floor_cal_td_db = calibrated_decoder_floor_db(row.td_cal_evm_db, a["terms_db"].get("isi"))
+            row.dec_mcs_cal_td_flat = decoder_cap(row.td_cal_evm_db, cfg.phy.standard, cfg.phy.bandwidth_hz,
+                                                  dec_margin_db)["mcs"]
+            d_td = decoder_cap(row.dec_floor_cal_td_db, cfg.phy.standard, cfg.phy.bandwidth_hz, dec_margin_db)
+            row.dec_mcs_cal_td, row.dec_mcs_cal_td_range = d_td["mcs"], d_td["mcs_range"]
+            row.dec_cal_td_next_margin_db = d_td["next_margin_db"]
+            if d_td["mcs"] is not None:
+                r_td = data_rate_bps(cfg.phy.standard, cfg.phy.bandwidth_hz, d_td["mcs"], phy.t_symbol_eff)
+                row.dec_rate_cal_td_mbps = r_td / 1e6
+                row.power_dec_cal_td = power_report(cfg, fe, r_td, coeffs, phy, mcs_index=d_td["mcs"]).as_dict()
     return row
 
 
 CAL_TD_SOURCES = {"run_cal_at": "wifitrx's sequence on the row's own chains at the preset back-off, no DPD",
-                  "chip_as_built": "topology A: the chip's chains, calibrated as they are built (td_evm_db)"}
+                  "chip_as_built": "topology A: the chip's chains, calibrated as they are built (the chain td_evm_db "
+                                   "reads one packet of)"}
 
 
-def calibrated_td(row: Row, cfg: Mmw60Config, fe: Frontend60, coeffs, phy, plan_ok) -> None:
+def calibrated_decoder_floor_db(td_cal_evm_db: float, isi_db: float | None) -> float:
+    """The floor the decoder's cap on the calibrated chain starts from: the measured time-domain EVM
+    with the channel's tail beyond the guard interval added in power.  The reading is taken on a flat
+    channel (it is the transmitter's and the receiver's own floor), so that tail is the one term of
+    the analytic sum it cannot contain, and the decoder works on the preset channel: every other
+    decoder column carries the term through the analytic floor.  It is below -40 dB up to 1.28 GHz
+    and -25.9 dB at 2.56 GHz, where it costs 1.2 dB of floor (2026-12-10)."""
+    if isi_db is None or not math.isfinite(isi_db):
+        return float(td_cal_evm_db)
+    return float(10 * np.log10(10 ** (td_cal_evm_db / 10) + 10 ** (isi_db / 10)))
+
+
+def cal_td_packets() -> int:
+    """How many packets the calibrated time-domain reading averages (data/spec:
+    assumed.cal_td_packets)."""
+    return int(spec.value("assumed.cal_td_packets"))
+
+
+def _mean_evm_db(packets_db) -> float:
+    """Packets' EVM averaged in power (``sim.link.evm_at``'s own expression: one packet comes
+    back as ``evm_at`` returns it, bit for bit)."""
+    e = np.array(packets_db)
+    return float(10 * np.log10(np.mean(10 ** (e / 10))))
+
+
+def calibrated_td(row: Row, cfg: Mmw60Config, fe: Frontend60, coeffs, phy, plan_ok,
+                  as_built_packets_db: list | None = None) -> None:
     """The row on its calibrated chain, read as the 802.11ay rows are: the time-domain EVM of the
     row's waveform (flat, no noise) and the conformance cap, rate and power blocks there.  Zero-IF
     rows run wifitrx's sequence on their own chains (``calcheck.run_cal_at``, the preset back-off,
-    no DPD) and hand the chains to the link (``LinkSim(chains=)``); topology A's reading is the one
-    the row already has."""
+    no DPD) and hand the chains to the link (``LinkSim(chains=)``); topology A's chip is calibrated
+    as its chains are built, so its packets are the caller's (``as_built_packets_db``).
+
+    The reading is the mean over ``cal_td_packets()`` packets, each kept in ``td_cal_packets_db``:
+    one packet's reading scatters by 0.5-0.9 dB on the 56-tone base (min ... max of 12), and the
+    first one, which this read alone until 2026-12-10, is the worst of the 12 on every 11ac row
+    (``tools/diag_a3_readings_sign.py``, cairn/comparison-table.md section 2c)."""
     import copy
 
     from .calcheck import run_cal_at
     from .sim.link import evm_at
     if cfg.topology == "if_extender":
-        row.td_cal_evm_db, row.td_cal_source = row.td_evm_db, "chip_as_built"
+        if as_built_packets_db is None:
+            return
+        row.td_cal_packets_db = [float(v) for v in as_built_packets_db]
+        row.td_cal_evm_db, row.td_cal_source = _mean_evm_db(as_built_packets_db), "chip_as_built"
     elif cfg.frontend.model == "zero_if_chain":
         run = run_cal_at(fe, cfg.upclock_k, cfg.phy.bandwidth_hz, oversampling=cfg.phy.oversampling,
                          standard=cfg.phy.standard, obo_db=fe.obo_db if fe.pa_enabled else None, with_dpd=False)
         if run.chains is None:
             return
         flat = dc.replace(cfg, channel=ChannelConfig(model="flat"))
-        row.td_cal_evm_db = evm_at(flat, None, n_packets=1, frontend=fe,
-                                   chains=copy.deepcopy(run.chains[:2]))["evm_db"]
+        read = evm_at(flat, None, n_packets=cal_td_packets(), frontend=fe, chains=copy.deepcopy(run.chains[:2]))
+        row.td_cal_evm_db, row.td_cal_packets_db = read["evm_db"], [float(v) for v in read["evm_db_packets"]]
         row.td_cal_source = "run_cal_at"
         irr = [r.value for r in run.rows if r.step in ("tx_iq", "rx_iq") and r.value is not None]
         row.td_cal_irr_db = min(irr) if irr else None

@@ -169,6 +169,13 @@ entries:
     cite: "本库"
     note: "网格判定'能'的口径：损伤 EVM 底板要低于该 MCS 的 TX EVM 要求（wifitrx link/mcs.py tx_evm_limit_db）3 dB，给热噪声留余量。"
 
+  assumed.cal_td_packets:
+    value: 12
+    unit: packets
+    source: assumed
+    cite: "本库 compare.calibrated_td；tools/diag_a3_readings_sign.py 的读数（2026-12-10）"
+    note: "同台表里 be 行在校准过的链上读时域 EVM 时平均的包数（每包 16 个符号，按功率平均）。一个包的读数在 56 个音的基准上包间散 0.45–0.95 dB（12 个包的最小到最大），996 个音的基准散 0.22–0.48 dB；2026-12-10 之前只读第一个包，它在五个 11ac 行上都是 12 个里最差的。12 个包的均值的标准误（各包线性 EVM 的样本标准差除以 √12，换成 dB；同台表 18 行，2026-12-10 实测）：11ac 基准 0.034–0.072 dB，11be 基准 0.018–0.036 dB；解码器上限的档位边界离各行 0.34 dB 以上（2.56 GHz 那行除外，它加上 GI 外 ISI 后离 MCS6 的线 0.01 dB，标 MCS5–6）。示例 04 §1b 把第一个包的读数与各包的范围并排印出来作灵敏度行。未校准的时域列（td_evm_db）仍读一个包（ROADMAP A3）。"
+
   assumed.dpd_rate_over_bw:
     value: 4.0
     unit: ratio
