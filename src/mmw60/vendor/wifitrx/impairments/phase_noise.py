@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@a8edf503df74cf11d6069a6354c4c0ddbf6e82d1: src/wifitrx/impairments/phase_noise.py
+# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/impairments/phase_noise.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 # Vendored from pll_simulator:src/pllsim/core/{colored,noise,jitter}.py (internal
 # sibling repo), merged and trimmed for wifitrx (circuit-level noise sources and
@@ -39,6 +39,17 @@ def ldbc_from_sphi(s_phi) -> np.ndarray:
 
 
 # ------------------------------------------------------------- PSD profiles
+def _no_white_level(src) -> None:
+    """``level`` is the base class's white PSD.  The richer profiles
+    inherit the field and their ``psd`` never adds it: a level given to
+    one of them used to be dropped in silence (B49-5)."""
+    if src.level:
+        raise ValueError(
+            f"{type(src).__name__} does not use `level` (got {src.level!r}); "
+            "its white part is `floor`"
+            + ("" if hasattr(src, "floor") else " -- add it to the table"))
+
+
 @dataclass
 class NoiseSource:
     """Base class: white PSD of `level` unit^2/Hz."""
@@ -80,6 +91,9 @@ class LeesonOscillator(NoiseSource):
     f_1f3: float = 0.0     # 1/f^3 corner [Hz]
     floor: float = 0.0     # rad^2/Hz
 
+    def __post_init__(self) -> None:
+        _no_white_level(self)
+
     @classmethod
     def from_spot(cls, name: str, l_dbchz: float, f_offset: float,
                   f_1f3: float = 0.0, floor_dbchz: float = -170.0) -> "LeesonOscillator":
@@ -105,6 +119,9 @@ class TabulatedPhase(NoiseSource):
 
     f_pts: tuple = field(default_factory=tuple)
     l_dbc_pts: tuple = field(default_factory=tuple)
+
+    def __post_init__(self) -> None:
+        _no_white_level(self)
 
     def psd(self, f: np.ndarray) -> np.ndarray:
         lf = np.log10(np.asarray(f, dtype=float))
@@ -253,6 +270,9 @@ class TypeIIPllPhase(NoiseSource):
     f_1f3: float = 0.0        # VCO 1/f^3 corner [Hz]
     floor: float = 0.0        # far-out floor [rad^2/Hz]
 
+    def __post_init__(self) -> None:
+        _no_white_level(self)
+
     @classmethod
     def from_spot(cls, name: str, loop_bw_hz: float, plateau_dbchz: float,
                   vco_dbchz_at_1mhz: float, floor_dbchz: float = -155.0,
@@ -297,6 +317,14 @@ class LOModel:
     [rad] at the baseband simulation rate; apply as ``x * exp(1j*phi)``.
     TX and RX may share one LOModel instance (correlated phase noise in
     loopback, the on-chip reality) or use independent instances/seeds.
+
+    ``freq_hz`` is the carrier the RX chain turns a crystal error into a
+    CFO with (``ClockError``), and nothing else: the TX chain does not
+    read it, and the ``profile`` is an absolute S_phi that is **not**
+    re-referenced when ``freq_hz`` changes -- the same profile at 6 GHz
+    and at 60 GHz gives the same phase noise (B49-2).  Moving the carrier
+    means supplying the profile at that carrier (20 log10 of the ratio for
+    a multiplied LO).
     """
 
     freq_hz: float = 6.0e9
@@ -314,6 +342,12 @@ class LOModel:
         if self.profile.unit != "rad^2/Hz":
             raise ValueError(
                 f"LOModel needs a rad^2/Hz profile, got {self.profile.unit!r}")
+        # one level per spur: zip would cut the longer tuple to the
+        # shorter in silence, and a spur without its level is no spur
+        if len(self.spur_offsets_hz) != len(self.spur_dbc):
+            raise ValueError(
+                f"{len(self.spur_offsets_hz)} spur offsets but "
+                f"{len(self.spur_dbc)} spur levels: give one level per spur")
         phi = synth_from_psd(self.profile.psd, fs, n, rng)
         t = np.arange(n) / fs
         for f_off, dbc in zip(self.spur_offsets_hz, self.spur_dbc):

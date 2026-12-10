@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@a8edf503df74cf11d6069a6354c4c0ddbf6e82d1: src/wifitrx/link/channel.py
+# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/link/channel.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """A frequency-selective propagation channel, for link-level study only.
 
@@ -22,8 +22,8 @@ half-remembered tap table is exactly the kind of number this repository
 refuses to ship (AGENTS.md: a conclusion that cannot be verified is not
 a conclusion).  The exponential profile is the standard analytical
 stand-in, its rms delay spread is a closed form that
-``realized_rms_delay_s`` recomputes from the actual taps, and the
-presets below are named by that rms value rather than by a TGn letter.
+``realized_rms_delay_s`` recomputes from the actual taps, and a
+channel here is named by that rms value rather than by a TGn letter.
 If the link team supplies the real tables, ``TDLChannel`` takes explicit
 taps and nothing else has to move — recorded in the backlog next to A2
 and A4 as an optional external input.
@@ -33,19 +33,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-
-#: rms delay spreads (ns) spanning the range the 802.11 channel models
-#: cover, from a small room to a large open space.  Named by the number,
-#: not by a TGn letter — see the module docstring.
-PRESET_RMS_DELAY_NS = {
-    "flat": 0.0,
-    "15ns": 15.0,
-    "30ns": 30.0,
-    "50ns": 50.0,
-    "100ns": 100.0,
-    "150ns": 150.0,
-}
-
 
 def coherence_bandwidth_hz(rms_delay_s: float) -> float:
     """The usual 1/(2 pi tau_rms) definition: the frequency separation

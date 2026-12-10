@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@a8edf503df74cf11d6069a6354c4c0ddbf6e82d1: src/wifitrx/chain/tx.py
+# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/chain/tx.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """TX chain: digital front-end -> DAC -> analog baseband -> IQ modulator -> PA.
 
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..dpd import record as dpd_record
 from ..dsp import conv_same
 from ..pa.reference_pa import ReferencePA
 from ..pa.saleh import SalehPA
@@ -178,6 +179,9 @@ class TxChain:
             # analog tuning codes are corrections too: a chip restored from
             # JSON alone must not come up with an uncalibrated LPF corner
             "lpf_rc_code": self.params.lpf.rc_code,
+            # the programmed predistorter (schema 1.4): without it a part
+            # restored from its file is not the part that was delivered
+            "dpd": dpd_record.to_record(self.dpd),
         }
 
     def load_correction_state(self, state: dict) -> None:
@@ -191,3 +195,7 @@ class TxChain:
         self.delay_corr_samples = float(state.get("delay_corr_samples", 0.0))
         if "lpf_rc_code" in state:
             self.params.lpf.rc_code = int(state["lpf_rc_code"])
+        # a state from before schema 1.4 says nothing about the
+        # predistorter and leaves the programmed one alone
+        if "dpd" in state:
+            self.dpd = dpd_record.from_record(state["dpd"])

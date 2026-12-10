@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@a8edf503df74cf11d6069a6354c4c0ddbf6e82d1: src/wifitrx/handoff/replay.py
+# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/handoff/replay.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """Consume a cal-state file from the outside, the way its recipient will.
 
@@ -189,6 +189,21 @@ def _additive_error(y: np.ndarray, evm_db: float,
                         + 1j * rng.standard_normal(y.size))
 
 
+def _butterworth_order(cond: dict, side: str) -> int:
+    """The order the corner recipe is built with -- after checking that
+    the file's filter is one the recipe describes.  The conditions carry
+    ``*_lpf_family`` and the recipe is Butterworth only (no ripple is
+    recorded): a Chebyshev chain used to be replayed as a Butterworth
+    one without a word (B51-2)."""
+    family = str(cond.get(f"{side}_lpf_family", "butter"))
+    if family != "butter":
+        raise ValueError(
+            f"the file's {side.upper()} filter is {family!r}; the corner "
+            "recipe is defined for Butterworth only and the file records "
+            "no ripple to build another from")
+    return int(cond.get(f"{side}_lpf_order", 5))
+
+
 def _injectors(cond: dict, values: dict) -> dict:
     """Key -> injection closure, built against the file's conditions.
 
@@ -210,10 +225,10 @@ def _injectors(cond: dict, values: dict) -> dict:
             lambda y, v, fs: _skew_i_rail(y, abs(v) * 1e-12, fs),
         "tx_lpf_corner.fc_hz":
             lambda y, v, fs: _butterworth_droop(
-                y, v, fs, cond.get("tx_lpf_order", 5)),
+                y, v, fs, _butterworth_order(cond, "tx")),
         "rx_lpf_corner.fc_hz":
             lambda y, v, fs: _butterworth_droop(
-                y, v, fs, cond.get("rx_lpf_order", 5)),
+                y, v, fs, _butterworth_order(cond, "rx")),
         DISTORTION_KEY:
             lambda y, v, fs: _additive_error(
                 y, v, seed=int(cond.get("waveform_seed") or 0) + 1),

@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@a8edf503df74cf11d6069a6354c4c0ddbf6e82d1: src/wifitrx/impairments/analog_filter.py
+# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/impairments/analog_filter.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """Tunable analog baseband low-pass filter with RC-tuning-code corner error.
 
@@ -30,13 +30,23 @@ class TunableLPF:
     rc_error: float = 0.0             # process corner error, e.g. +0.15
     rc_code_bits: int = 5
     rc_step: float = 0.02             # fractional corner change per LSB
-    rc_code: int = 16                 # current tuning code (mid = 2^(bits-1))
+    #: current tuning code; None = the mid code of ``rc_code_bits``
+    #: (16 at the default 5 bits).  It used to default to a literal 16,
+    #: so asking for 6 bits alone left the corner 47 % high (B49-10)
+    rc_code: int | None = None
     # RC-product temperature drift: fractional corner change per degC
     # away from the 25 degC calibration point (poly-R + MOM-C tempco,
     # typically a few 100 ppm/degC)
     rc_tempco_per_c: float = 0.0
+    # written by TxChain / RxChain.set_temperature(); set it through the
+    # chain -- a value set here alone heats this filter and leaves the
+    # chain, and the tempcos the chain applies itself, at 25 degC (B49-11)
     temperature_c: float = 25.0
     enabled: bool = True
+
+    def __post_init__(self) -> None:
+        if self.rc_code is None:
+            self.rc_code = self.code_mid
 
     @property
     def code_mid(self) -> int:

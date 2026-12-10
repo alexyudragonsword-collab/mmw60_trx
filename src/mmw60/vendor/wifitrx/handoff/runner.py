@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@a8edf503df74cf11d6069a6354c4c0ddbf6e82d1: src/wifitrx/handoff/runner.py
+# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/handoff/runner.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """Run an external waveform through the (calibrated) transceiver model.
 
@@ -48,12 +48,17 @@ def build_calibrated_trx(bandwidth_hz: float, fs_hz: float, seed: int = 5,
         tx_state, rx_state = load_cal_state(cal_state_json)
         tx.load_correction_state(tx_state)
         rx.load_correction_state(rx_state)
-        # analog codes travel with the params, not the digital state:
-        # rerun the two cheap analog searches
+        # rerun the two cheap analog searches on this part -- with the
+        # restored predistorter lifted (schema 1.4 files carry it): the
+        # TX corner is read at 1.3 x BW/2, outside the band the inverse
+        # was trained in, and through it the search lands codes off
+        # (see run_cal_steps)
         from ..cal.lpf_corner import (calibrate_lpf_corner_rx,
                                       calibrate_lpf_corner_tx)
+        restored_dpd, tx.dpd = tx.dpd, None
         calibrate_lpf_corner_tx(tx)
         calibrate_lpf_corner_rx(rx)
+        tx.dpd = restored_dpd
     else:
         os_ratio = max(2, int(round(fs_hz / bandwidth_hz)))
         cfg = OFDMConfig(bandwidth_hz=bandwidth_hz, qam_order=256,

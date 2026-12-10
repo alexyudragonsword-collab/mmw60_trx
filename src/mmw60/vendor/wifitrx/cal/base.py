@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@a8edf503df74cf11d6069a6354c4c0ddbf6e82d1: src/wifitrx/cal/base.py
+# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/cal/base.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """Calibration result/state containers.
 
@@ -18,7 +18,11 @@ from typing import Any
 #: The cal-state file's major format tag (the inspector carries its own
 #: copy — it must stay stdlib-only and importable next to the JSON).
 FORMAT = "wifitrx-cal-state-v1"
-#: Additive changes inside v1, MAJOR.MINOR.  1.3 (0.7.37): the stimulus
+#: Additive changes inside v1, MAJOR.MINOR.  1.4 (0.7.47): the two
+#: corrections a calibration step programs that the file used to drop --
+#: ``tx.dpd`` (the predistorter: model class, config, coefficients and
+#: the envelope bound) and ``rx.w2_by_state`` (the per-gain-state image
+#: table); a file without them restores as before.  1.3 (0.7.37): the stimulus
 #: recipe in conditions is complete — cp_fraction, pilot_set and, for a
 #: non-default tone plan, tone_plan (index runs plus the plan's own
 #: pilots) — so a consumer rebuilds the waveform that was measured, not
@@ -29,7 +33,7 @@ FORMAT = "wifitrx-cal-state-v1"
 #: impairment specification entry; 1.1 (0.7.18): the three
 #: *_evm_modem_db totals and conditions.ce_smooth_tones; 1.0: everything
 #: before, which wrote no schema_version at all.
-SCHEMA_VERSION = "1.3"
+SCHEMA_VERSION = "1.4"
 
 
 @dataclass
@@ -227,8 +231,8 @@ def cal_state_readme(doc: dict) -> str:
         "tx_state, rx_state = load_cal_state('cal_state.json')",
         "tx.load_correction_state(tx_state)",
         "rx.load_correction_state(rx_state)",
-        "# analog tuning codes travel with the params: rerun the two",
-        "# cheap corner searches (see wifitrx.handoff.runner)",
+        "# the predistorter (tx.dpd) and the per-state image table",
+        "# (rx.w2_by_state) are in the file since schema 1.4",
         "```",
         "",
     ]

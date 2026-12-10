@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@a8edf503df74cf11d6069a6354c4c0ddbf6e82d1: src/wifitrx/chain/rx.py
+# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/chain/rx.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """RX chain: LNA -> IQ demodulator -> analog baseband -> ADC -> digital.
 
@@ -22,6 +22,8 @@ Signal flow (input in sqrt(mW) at the antenna/loopback port):
          fractional-delay trim
 """
 from __future__ import annotations
+
+import warnings
 
 import numpy as np
 
@@ -88,6 +90,14 @@ class RxChain:
         """Select LNA state and VGA gain for an expected input power."""
         p = self.params
         self.lna_idx = select_lna_state(p.lna_states, p_in_dbm)
+        ceiling = p.lna_states[-1].max_input_dbm
+        if p_in_dbm > ceiling:
+            # the ladder has no state for it: the last one is used and
+            # the ADC clips (+10 dB over reads 88 % of samples clipped)
+            warnings.warn(
+                f"input {p_in_dbm:g} dBm is above the last gain state's "
+                f"ceiling of {ceiling:g} dBm; the ADC will clip",
+                RuntimeWarning, stacklevel=2)
         target = p.adc.fullscale_dbm - p.adc_backoff_db
         self.vga_db = vga_gain_db(p_in_dbm, p.lna_states[self.lna_idx].gain_db,
                                   target)
@@ -203,6 +213,10 @@ class RxChain:
                  [list(np.real(self.w1)), list(np.imag(self.w1))],
             "w2": None if self.w2 is None else
                  [list(np.real(self.w2)), list(np.imag(self.w2))],
+            # the per-gain-state image table (schema 1.4), which overrides
+            # w2 in the states it names
+            "w2_by_state": {str(k): [list(np.real(v)), list(np.imag(v))]
+                            for k, v in self.w2_by_state.items()},
             "frac_delay_iq": self.frac_delay_iq,
             # analog tuning codes are corrections too (see TxChain)
             "lpf_rc_code": self.params.lpf.rc_code,
@@ -218,6 +232,9 @@ class RxChain:
             v = state.get(name)
             setattr(self, name, None if v is None else
                     np.asarray(v[0]) + 1j * np.asarray(v[1]))
+        self.w2_by_state = {
+            int(k): np.asarray(v[0]) + 1j * np.asarray(v[1])
+            for k, v in state.get("w2_by_state", {}).items()}
         self.frac_delay_iq = float(state.get("frac_delay_iq", 0.0))
         if "lpf_rc_code" in state:
             self.params.lpf.rc_code = int(state["lpf_rc_code"])

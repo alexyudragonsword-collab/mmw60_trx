@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@a8edf503df74cf11d6069a6354c4c0ddbf6e82d1: src/wifitrx/cal/tx_iq.py
+# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/cal/tx_iq.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """TX frequency-dependent IQ imbalance calibration.
 
@@ -138,9 +138,11 @@ def calibrate_tx_iq(tx: TxChain, rx: RxChain, path: LoopbackPath | None = None,
 
 def calibrate_tx_iq_envdet(tx: TxChain, det: EnvelopeDetector | None = None,
                            n: int = 1 << 14, n_tones: int = 10,
-                           n_taps: int = 31, n_iter: int = 3,
-                           seed: int = 4) -> CalResult:
+                           n_taps: int = 31, n_iter: int = 3) -> CalResult:
     """Envelope-detector fallback (RX-independent, first-order, iterated).
+
+    (A ``seed`` argument was accepted and read by nothing until 0.7.49:
+    the stimulus is single tones on the FFT grid and nothing is drawn.)
 
     For a tone at f the detector bin at 2f holds D * conj(I) with
     D = G1(f) X and I = G2(-f) conj(X); assuming the common response is

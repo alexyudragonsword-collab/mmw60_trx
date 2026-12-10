@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@a8edf503df74cf11d6069a6354c4c0ddbf6e82d1: src/wifitrx/impairments/iq_imbalance.py
+# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/impairments/iq_imbalance.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """Frequency-dependent IQ imbalance (dual real-rail model).
 
@@ -98,11 +98,16 @@ class FreqDepIQImbalance:
     ripple_period_hz: float = 160e6
     n_taps: int = 33
     # additional quadrature phase error per RX front-end gain state index
-    # (front-end load changes shift the LO quadrature slightly per state)
+    # (front-end load changes shift the LO quadrature slightly per state).
+    # RX only: applied by RxChain in states 1 and up.  The TX chain has
+    # no gain states and does not read it (B49-1).
     state_phase_step_deg: float = 0.0
     # quadrature phase drift with temperature (LO buffer/divider delay
     # tempco), degrees per degC away from the 25 degC calibration point
     phase_tempco_deg_per_c: float = 0.0
+    # written by TxChain / RxChain.set_temperature(), which is the way to
+    # heat a part: the chain keeps its own temperature for the tempcos it
+    # applies itself, and a value set here alone does not reach it (B49-11)
     temperature_c: float = 25.0
     enabled: bool = True
 
