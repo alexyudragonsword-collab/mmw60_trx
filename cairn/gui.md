@@ -58,9 +58,9 @@ authoring_mode: ai_generated
 |---|---|---|---|
 | `calibration.be` | 载频、本振 5 个、PA 3 个（就是建 `Frontend60` 读的那些） | — | `calibration_be` |
 | `table.analytic` | 除包长、平滑跨度自动选、固定跨度、CPE 窗口之外的全部 | `calibration.be`、`thresholds.be` | `table` / `table_analytic` |
-| `table.td` | 全部 | — | `table` |
+| `table.td` | 全部 | `thresholds.be`（2026-12-10 起：实跑底板上的解码器上限，字段组 `table.td+thresholds.be`） | `table` |
 | `table.lo` | 除本振 5 个之外的全部（每个模型各建自己的前端，表单的本振旋钮到不了它） | — | `table` |
-| `table.ay` | 除包长、两个平滑旋钮之外的全部 | — | `table` |
+| `table.ay` | 除包长、两个平滑旋钮之外的全部 | `thresholds.ay`（ay 两行自己的解码器上限；这一格此前漏写成“—”，2026-12-10 对着 `PARTS` 改正） | `table` |
 | `array` | 除两个平滑旋钮、两个信道旋钮之外的全部 | `thresholds.be`、`thresholds.ay` | `array` |
 | `ay` | 除包长之外的全部（多径一节读信道） | `thresholds.be`、`thresholds.ay` | `ay` |
 | `thresholds.be` | 接收机 4 个、包长 | — | 不在这里重算（`tools/measure_thresholds.py`，几小时） |

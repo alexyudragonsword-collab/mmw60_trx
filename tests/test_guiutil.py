@@ -84,7 +84,7 @@ def test_law5_a_value_changed_on_the_form_reads_assumed():
     psd = next(k for k in f["knobs"] if k["id"] == "lo.phase_noise.psd0_dbchz")
     assert (psd["preset"], psd["value"], psd["tag"]["source"]) == (-93.0, -90.0, "assumed")
     assert "calibration.be" in psd["read_by"] and "thresholds.be" not in psd["read_by"]
-    assert f["source_counts"] == {"spec": 116, "assumed": 82, "derived": 15, "survey": 4}
+    assert f["source_counts"] == {"spec": 116, "assumed": 83, "derived": 15, "survey": 4}
     json.dumps(f, allow_nan=False)
 
 
@@ -599,7 +599,7 @@ def test_law6_every_report_carries_the_engine_line():
 
 def test_sources_report_every_entry_with_its_label():
     all_ = g.sources()
-    assert len(all_) == 217 and all_["fcc15255.eirp_avg_dbm"]["source"] == "spec"
+    assert len(all_) == 218 and all_["fcc15255.eirp_avg_dbm"]["source"] == "spec"
     some = g.sources(["assumed.oxygen_absorption"])
     oxy = some["assumed.oxygen_absorption"]
     assert oxy["value"] == 15.0 and oxy["source"] == "assumed"
