@@ -3,6 +3,16 @@
 本文件按倒序记录实质性进展 —— 最新条目在本行正下方。每条保持简短（摘要 + 指针），
 结论沉淀进 `cairn/<topic>.md`。
 
+## 2026-12-10 · 重新 pin wifitrx 到 be9b129（0.7.50，mmw60_trx#92）——数字不动（feat/repin-wifitrx-0.7.50）
+
+- 上一条的 PR #91 合并为 `4bbad41`。wifi_trx_cal 开 #92 通知 0.7.46 → 0.7.50 的变化（按步种子、AGC 超量程告警、cal-state 1.4、LPF 拐点默认值等），只要一行回复；已回复，issue 由对方关。
+- 核对：本库调用校准入口 24 处（`run_cal_at` / `run_cal_on` / `run_cal_ay` / `run_full_cal` / `calibrate_dpd` / `_step_runners`），没有一处传 `seed`（默认 0，对方保证逐位相同）；LPF 拐点三处自设（`frontend/frontend.py:116,138`、`ifext.py:288-289`、`tools/repro_d5_wifitrx.py`）；没用 `PRESET_RMS_DELAY_NS` / `Blocker` / `MimoTrx` / handoff。
+- 换 pin：上游两个 pin 之间改 19 个文件、新 `dpd/record.py`；`vendor_check --strict` 118 个文件全 verbatim。指纹 122 个值逐位相同。AGC 超量程 `RuntimeWarning` 在指纹与整套测试（`-W always::RuntimeWarning`）里 0 次。
+- 随包基线四份重建：逐字段比，只动 provenance（提交、版本 0.7.46 → 0.7.50、pin）与 `seconds`。
+- 全尺寸示例 14 / 16 与 `examples/expected` 逐字相同（耗时：06 2272 s、14 5258 s、05 3119 s、01 1371 s……）。**00 与 12 单个超过 2 小时后台上限（4 核），没在全尺寸上核**，只跑了 smoke；它们走的 Liu 2025 链路与 13 / 14 同一套代码，13 / 14 逐字相同。
+- 装了 numba 跑后半程：03 / 08 在 JIT 下输出仍逐字相同（铁律“numba 是性能层”在示例尺度上又核了一次）。
+- 下一步：PR 合并后在 #92 回报（对方关）。
+
 ## 2026-12-05 · be 宽带行也在校准过的链上读时域——结果，对着假设逐条核
 
 - 做了：`LinkSim(chains=)`（传入新建的链与不传逐位相同；不做回退修整的变异变红、还原变绿）；`compare.calibrated_td` 对每个 be 行实跑（零中频：`run_cal_at`，预设回退，无 DPD；拓扑 A：芯片建链时校准）；示例 04 §1b 两种读法并列。每个零中频行 1–3 s，示例 04 76 → 88 s，没碰十分钟。
