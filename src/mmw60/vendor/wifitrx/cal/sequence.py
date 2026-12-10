@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@a8edf503df74cf11d6069a6354c4c0ddbf6e82d1: src/wifitrx/cal/sequence.py
+# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/cal/sequence.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """Canonical power-up calibration sequence.
 
@@ -193,9 +193,11 @@ def tx_snapshot(tx: TxChain, cfg: OFDMConfig, drive_scale: float = 0.15,
 
 
 def tx_evm(tx: TxChain, cfg: OFDMConfig, drive_scale: float = 0.15,
-           n_warmup: int = 512, n_guard: int = 64, seed: int = 0) -> float:
+           n_warmup: int = 512, n_guard: int = 64) -> float:
     """TX EVM at the PA output; see ``tx_snapshot`` for the measurement
-    conventions."""
+    conventions.  (A ``seed`` argument was accepted and read by nothing
+    until 0.7.49: the TX-only capture draws nothing but the chain's own
+    LO phase, which the chain seeds itself.)"""
     return tx_snapshot(tx, cfg, drive_scale=drive_scale,
                        n_warmup=n_warmup, n_guard=n_guard)["evm_db"]
 
@@ -329,8 +331,13 @@ def _step_runners(tx: TxChain, rx: RxChain, cfg: OFDMConfig,
         return calibrate_lpf_corner_rx(rx, n=prof["n_scalar"],
                                        search=prof["lpf_search"])
 
+    # The run's seed reaches every step that draws something of its own:
+    # each gets its own default seed plus the run's, so seed 0 is the
+    # sequence as it always was, bit for bit, and another seed is another
+    # realisation of the calibration -- not just of the two score
+    # captures, which is all it reached before 0.7.49 (B50-4).
     def rx_dc_offset():
-        return calibrate_rx_dc(rx, n=prof["n_scalar"])
+        return calibrate_rx_dc(rx, n=prof["n_scalar"], seed=0 + seed)
 
     def tx_lo_leak_envdet():
         return calibrate_tx_lo_leak_envdet(tx)
@@ -364,7 +371,7 @@ def _step_runners(tx: TxChain, rx: RxChain, cfg: OFDMConfig,
                                rx_lo_offset_hz=5.1e6)
         res_txiq = calibrate_tx_iq(tx, rx, iq_path, n_taps=n_taps,
                                    n=prof["n_iq"], n_iter=prof["iq_iters"],
-                                   n_tones=prof["iq_tones"])
+                                   n_tones=prof["iq_tones"], seed=3 + seed)
         ctx["res_txiq"] = res_txiq
         return res_txiq
 
@@ -378,7 +385,8 @@ def _step_runners(tx: TxChain, rx: RxChain, cfg: OFDMConfig,
     def rx_iq():
         return calibrate_rx_iq(tx, rx, LoopbackPath(
             atten_db=path.atten_db, delay_ns=path.delay_ns), n_taps=n_taps,
-            n=prof["n_iq"], n_iter=prof["iq_iters"], n_tones=prof["iq_tones"])
+            n=prof["n_iq"], n_iter=prof["iq_iters"], n_tones=prof["iq_tones"],
+            seed=11 + seed)
 
     def tx_power():
         wf = generate_ofdm(cfg)
@@ -398,11 +406,12 @@ def _step_runners(tx: TxChain, rx: RxChain, cfg: OFDMConfig,
         dpd_path = replace(path, atten_db=max(path.atten_db, 40.0))
         return calibrate_dpd(tx, rx, wf, dpd_path,
                              drive_scale=final_drive_scale,
-                             tap_spacing=dpd_tap_spacing)
+                             tap_spacing=dpd_tap_spacing, seed=seed)
 
     def agc_sweep():
         return calibrate_agc(
-            rx, p_in_range_dbm=np.arange(-85.0, -5.0, prof["agc_step_db"]))
+            rx, p_in_range_dbm=np.arange(-85.0, -5.0, prof["agc_step_db"]),
+            seed=seed)
 
     def final_loopback_evm():
         results = ctx["results"]

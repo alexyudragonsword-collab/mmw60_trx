@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@a8edf503df74cf11d6069a6354c4c0ddbf6e82d1: src/wifitrx/cal/dpd_cal.py
+# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/cal/dpd_cal.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """DPD calibration through the TX -> loopback -> RX observation path.
 
@@ -44,13 +44,13 @@ from .sync import align_delay, compensate_delay, loopback_capture_aligned
 
 def _capture(tx: TxChain, rx: RxChain, path: LoopbackPath,
              x: np.ndarray, n_warmup: int = 512,
-             n_guard: int = 64) -> np.ndarray:
+             n_guard: int = 64, seed: int = 0) -> np.ndarray:
     """Delay-aligned loopback capture with a cyclic warm-up prefix that
     settles the IIR baseband filters and a cyclic guard tail that keeps
     delay compensation inside the frame (not gain-normalized); the delay
     search widens itself when needed (``sync.loopback_capture_aligned``)."""
     return loopback_capture_aligned(tx, rx, path, x, n_warmup=n_warmup,
-                                    n_guard=n_guard)
+                                    n_guard=n_guard, seed=seed)
 
 
 def pa_out_evm_db(tx: TxChain, wf: OFDMWaveform, drive_scale: float,
@@ -88,9 +88,14 @@ def pa_out_evm_db(tx: TxChain, wf: OFDMWaveform, drive_scale: float,
 def calibrate_dpd(tx: TxChain, rx: RxChain, wf: OFDMWaveform,
                   path: LoopbackPath | None = None, n_iter: int = 2,
                   order: int = 7, memory_depth: int = 5,
-                  drive_scale: float = 0.25, seed: int = 17,
+                  drive_scale: float = 0.25, seed: int = 0,
                   tap_spacing: int = 1) -> CalResult:
-    """``drive_scale`` sets the digital rms level (unit-power reference times
+    """``seed`` seeds the observation captures (receiver noise and LO
+    phase).  It was in the signature with a default of 17 and read by
+    nothing until 0.7.49; the captures were, and at the default still
+    are, taken with seed 0.
+
+    ``drive_scale`` sets the digital rms level (unit-power reference times
     drive_scale) so the OFDM peaks stay inside DAC full scale and the PA
     runs at a sane backoff — ILA diverges if driven past saturation.
 
@@ -147,7 +152,7 @@ def calibrate_dpd(tx: TxChain, rx: RxChain, wf: OFDMWaveform,
     observed: list[float] = []       # k-th: candidate k through the loopback
     for it in range(n_iter):
         u = x if dpd_model is None else dpd_model(x)
-        cap = _capture(tx, rx, path, x)
+        cap = _capture(tx, rx, path, x, seed=seed)
         observed.append(observed_evm_db(cap))
         if g0 is None:
             g0 = np.vdot(x, cap) / np.vdot(x, x)
@@ -162,7 +167,7 @@ def calibrate_dpd(tx: TxChain, rx: RxChain, wf: OFDMWaveform,
         tx.dpd = BoundedDPD(dpd_model, x_max)
         candidates.append(tx.dpd)
         trace.append(pa_out_metrics()["aclr_worst_dbc"])
-    observed.append(observed_evm_db(_capture(tx, rx, path, x)))
+    observed.append(observed_evm_db(_capture(tx, rx, path, x, seed=seed)))
     kept = int(np.argmin(observed))
     tx.dpd = candidates[kept]
 

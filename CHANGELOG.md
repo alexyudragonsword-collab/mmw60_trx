@@ -4,6 +4,12 @@
 
 ## 未发布
 
+### 重新 pin wifitrx 到 `be9b129`（0.7.50，mmw60_trx#92）（2026-12-10）—— 数字不动，指纹逐位相同
+- vendored wifitrx 换成 `be9b129`（0.7.47–0.7.50）：校准各步按步取种子（0.7.49，`seed=0` 逐位相同）、AGC 超量程告警（0.7.48）、cal-state schema 1.4、新文件 `dpd/record.py` 等；两个 pin 之间上游改了 19 个文件。`vendor_check --strict` 118 个文件全 verbatim。
+- 本库调用校准入口的 24 处都不传 `seed`（默认 0）；AGC 超量程告警在指纹与整套测试里出现 0 次；建链的三处都自己设 LPF 拐点，不受默认值影响。
+- 随包基线四份重建：除 provenance（提交、wifitrx 版本与 pin）与耗时外每个数相同。
+- 示例全尺寸重跑 16 个里的 14 个（01–11、13–15），输出与 `examples/expected` 逐字相同；00 与 12 单个就超过本机 2 小时的后台上限，只跑了 smoke（通过），未在全尺寸上核。
+
 ### be 行也在校准过的链上读时域（2026-12-05，ROADMAP A3“校准列”；用户定做）—— 数字动（numbers-move）：示例 04 §1b 与随包基线
 - **`LinkSim(cfg, frontend, chains=)`**：be 的链路可以接收外面校准好的一对链（以前只有 ay 有）。不传时行为不变；传入新建的链与不传逐位相同，测试守着（`tests/test_link.py`）。只对零中频链开放，拓扑 A 的链自己建、自己校准，传了报错。
 - **`compare.calibrated_td`**：同台表每个 be 行多一组字段 `td_cal_*` / `max_mcs_cal_td` / `rate_cal_td_mbps` / `power_cal_td`：零中频行在自己的链上真跑 wifitrx 序列（`calcheck.run_cal_at`，预设回退、不带 DPD），在校准过的链上读时域 EVM（flat、无噪声），与 ay 两行同一种读法；拓扑 A 的芯片建链时就校准，取它的时域读数。

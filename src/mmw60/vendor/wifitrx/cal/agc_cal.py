@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@a8edf503df74cf11d6069a6354c4c0ddbf6e82d1: src/wifitrx/cal/agc_cal.py
+# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/cal/agc_cal.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """AGC verification sweep: the final system-level check.
 
@@ -52,8 +52,8 @@ def agc_sweep(rx: RxChain, p_in_range_dbm: np.ndarray | None = None,
 
 
 def calibrate_agc(rx: RxChain, tol_db: float = 2.5,
-                  p_in_range_dbm=None) -> CalResult:
-    sweep = agc_sweep(rx, p_in_range_dbm=p_in_range_dbm)
+                  p_in_range_dbm=None, seed: int = 0) -> CalResult:
+    sweep = agc_sweep(rx, p_in_range_dbm=p_in_range_dbm, seed=seed)
     target = rx.params.adc.fullscale_dbm - rx.params.adc_backoff_db
     errs = []
     for row in sweep["rows"]:

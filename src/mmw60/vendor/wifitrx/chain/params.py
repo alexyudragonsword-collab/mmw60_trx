@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@a8edf503df74cf11d6069a6354c4c0ddbf6e82d1: src/wifitrx/chain/params.py
+# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/chain/params.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """Parameter dataclasses for the TX/RX chains.
 
@@ -48,6 +48,11 @@ def recommended_lpf_corner_hz(bandwidth_hz: float, role: str = "tx") -> float:
 
 @dataclass
 class TxParams:
+    #: the channel the chain is used for.  The calibration instruments
+    #: place their probe tones from it; the chain itself does not read it
+    #: and it does NOT set the channel filter -- ``lpf`` below defaults to
+    #: the 320 MHz corner whatever this says.  Set
+    #: ``lpf.fc_nominal_hz = recommended_lpf_corner_hz(bw, "tx")``.
     bandwidth_hz: float = 320e6
     dac: DACParams = field(default_factory=DACParams)
     lpf: TunableLPF = field(default_factory=lambda: TunableLPF(fc_nominal_hz=170e6))
@@ -102,6 +107,9 @@ class TxParams:
 
 @dataclass
 class RxParams:
+    #: as TxParams.bandwidth_hz: read by the calibration instruments, not
+    #: by the chain, and it does not set ``lpf`` (use
+    #: ``recommended_lpf_corner_hz(bw, "rx")``)
     bandwidth_hz: float = 320e6
     lna_states: tuple[LNAState, ...] = DEFAULT_LNA_STATES
     nonlin_enabled: bool = True

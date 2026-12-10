@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@a8edf503df74cf11d6069a6354c4c0ddbf6e82d1: src/wifitrx/handoff/inspector.py
+# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/handoff/inspector.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """Standalone cal-state inspector: stdlib-only, checks against embedded spec.
 
@@ -24,7 +24,7 @@ import sys
 
 FORMAT = "wifitrx-cal-state-v1"
 #: mirrors wifitrx.cal.base.SCHEMA_VERSION (stdlib-only file: no import)
-SCHEMA_VERSION = "1.3"
+SCHEMA_VERSION = "1.4"
 
 # severity ordering for the exit code: any "error" -> exit 1
 SEVERITIES = ("error", "warning", "info")

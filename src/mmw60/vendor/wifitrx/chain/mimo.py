@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@a8edf503df74cf11d6069a6354c4c0ddbf6e82d1: src/wifitrx/chain/mimo.py
+# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/chain/mimo.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """Multi-chain (MIMO) transceiver: N TX/RX chains + coupling + LO skew.
 
@@ -22,7 +22,7 @@ import numpy as np
 
 from ..units import db_to_amp
 from .loopback import LoopbackPath, frac_delay
-from .params import RxParams, TxParams
+from .params import RxParams, TxParams, recommended_lpf_corner_hz
 from .rx import RxChain
 from .tx import TxChain
 
@@ -49,6 +49,7 @@ class MimoParams:
         return MimoParams(
             n_chains=self.n_chains,
             coupling_db=self.coupling_db,
+            coupling_phase_deg=self.coupling_phase_deg,
             lo_skew_deg=tuple(
                 [0.0] + [float(rng.uniform(-25.0, 25.0))
                          for _ in range(self.n_chains - 1)]),
@@ -63,17 +64,30 @@ class MimoTrx:
     def __init__(self, params: MimoParams, fs: float,
                  tx_params: list[TxParams] | None = None,
                  rx_params: list[RxParams] | None = None,
-                 bandwidth_hz: float = 160e6, seed: int = 0):
+                 bandwidth_hz: float = 160e6, seed: int | None = None):
         self.params = params
         self.fs = float(fs)
-        rng = np.random.default_rng(seed)
+        # None: the params' own seed (it had no reader before 0.7.48)
+        rng = np.random.default_rng(params.seed if seed is None else seed)
         n = params.n_chains
+        # chains built here get the channel filter of the bandwidth they
+        # are built for.  ``bandwidth_hz`` on the params does not derive
+        # it (the LPF default is the 320 MHz one, 170 MHz), and until
+        # 0.7.50 these chains kept that default: a 20 MHz array had no
+        # channel selection at all (B49-12).  Chains handed in are taken
+        # as given.
         if tx_params is None:
             tx_params = [TxParams(bandwidth_hz=bandwidth_hz).randomize(rng)
                          for _ in range(n)]
+            for p in tx_params:
+                p.lpf.fc_nominal_hz = recommended_lpf_corner_hz(
+                    bandwidth_hz, "tx")
         if rx_params is None:
             rx_params = [RxParams(bandwidth_hz=bandwidth_hz).randomize(rng)
                          for _ in range(n)]
+            for p in rx_params:
+                p.lpf.fc_nominal_hz = recommended_lpf_corner_hz(
+                    bandwidth_hz, "rx")
         self.txs = [TxChain(p, fs) for p in tx_params]
         self.rxs = [RxChain(p, fs) for p in rx_params]
         self.precoder: np.ndarray | None = None  # digital decoupling matrix

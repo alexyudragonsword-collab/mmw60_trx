@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@a8edf503df74cf11d6069a6354c4c0ddbf6e82d1: src/wifitrx/impairments/blocker.py
+# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/impairments/blocker.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """Blocker/coexistence stimuli at the RX input.
 
@@ -30,7 +30,9 @@ class Blocker:
     def signal(self, n: int, fs: float) -> np.ndarray:
         if not self.enabled:
             return np.zeros(n, dtype=complex)
-        if abs(self.offset_hz) + self.bw_hz / 2 > fs / 2:
+        # a CW has no width: only an OFDM blocker's half-bandwidth counts
+        half_bw = self.bw_hz / 2 if self.kind != "cw" else 0.0
+        if abs(self.offset_hz) + half_bw > fs / 2:
             raise ValueError("blocker offset outside simulation Nyquist; "
                              "raise the oversampling")
         amp = np.sqrt(dbm_to_mw(self.power_dbm))
@@ -38,9 +40,17 @@ class Blocker:
         if self.kind == "cw":
             base = np.ones(n, dtype=complex)
         else:
+            # generated at bw * ratio samples per second and played at
+            # fs: the two agree only for a whole ratio.  A rounded one
+            # used to change the width in silence (25 and 30 MHz both
+            # came out 26.7 MHz wide at 80 MS/s, B49-8)
+            ratio = fs / self.bw_hz
+            if abs(ratio - round(ratio)) > 1e-9:
+                raise ValueError(
+                    f"an OFDM blocker needs fs to be a whole multiple of "
+                    f"bw_hz; {fs:g} / {self.bw_hz:g} = {ratio:.4g}")
             cfg = OFDMConfig(bandwidth_hz=self.bw_hz, qam_order=64,
-                             n_symbols=8,
-                             oversampling=max(2, int(round(fs / self.bw_hz))),
+                             n_symbols=8, oversampling=int(round(ratio)),
                              seed=self.seed)
             wf = generate_ofdm(cfg)
             reps = int(np.ceil(n / wf.x.size))
