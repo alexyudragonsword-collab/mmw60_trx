@@ -11,7 +11,7 @@
 - **被推翻的判断**：2026-11-25 那一轮（#89）把 `edmg.l_cef` 叫“标准的 L-CEF”，依据是条目自洽（列出的 = 递推的、互补、零相关区）。这些在草案序列上同样全过；自洽分不出版本。现在测试另钉 D、W 的值与对草案的差别（旧表放回去：`test_ay_preamble.py` 4 条红，还原 14 条绿）。
 - 32 长的一对上游移到 `dmg.golay_sequences_32` 并标未核实；本库的测试改从新键读。
 - 核对：指纹 122 个值逐位相同（换 pin 前后各录一次，同一目录）；`vendor_check --strict` 118 个文件全 verbatim、没有过时的 pin；随包基线四份重建（规范摘要变了），与旧的只差 provenance 与耗时——数字见提交信息。
-- 留下的在 ROADMAP F：回报上游（它 #57 那行“mmw60_trx 不读这条”已不成立）还没做；新到的 TRN / 长 Golay / Rapp p / 阵列失配条目没有接。
+- 留下的在 ROADMAP F：回报上游（它 #57 那行“mmw60_trx 不读这条”已不成立）还没做（同日补：用户说“做吧”，已开 spec_sources#77；#96 合并后要去补合并提交，对方改完由本库核对后关）；新到的 TRN / 长 Golay / Rapp p / 阵列失配条目没有接。
 - 更正（同日）：pin 还写在第六处——`tests/test_vendor_check.py` 的 `SPEC_SOURCES_PIN` 是字面量。推上去之前没跑这个文件，CI 在 `78e9fdf` 上红了两条（`test_every_vendored_file_has_the_header`、`test_manifest_matches_tree_and_pin`）；改过之后 6 过 1 跳过（`6f10f15`）。重新 pin 要改的地方：文件头、`tools/vendor_manifest.json`、`ci.yml`、`vendor/__init__.py`、这个常量、随包基线。
 
 ## 2026-12-11 · Firefox 页面测试偶发失败的原因：重画落在按下与抬起之间，点击丢了（feat/a3-decoder-cap-measured，数字不动）
