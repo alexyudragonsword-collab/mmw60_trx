@@ -3,6 +3,34 @@
 本文件按倒序记录实质性进展 —— 最新条目在本行正下方。每条保持简短（摘要 + 指针），
 结论沉淀进 `cairn/<topic>.md`。
 
+## 2026-12-11 · Firefox 页面测试偶发失败的原因：重画落在按下与抬起之间，点击丢了（feat/a3-decoder-cap-measured，数字不动）
+
+- 接下一条。补了现场的提交 `7ac47e2` 上 `test-gui (firefox)` 又是一绿一红（两条测试），这次读得出来：`host jobs []`，页面 `submitting: []`、`lastJobs: {}`、`polling: false`、提示条没出——**任务没提交**，不是“跑完了页面没刷新”。
+- **被推翻的判断**：2026-11-25 起一直按“任务结束后页面不重画 / 轮询停了”查（`cairn/gui.md` §4 的那条竞态、下一条里“`api()` 没有超时”的猜测）。现场里轮询是停着的，但那是因为从没有任务。
+- 机制：`render()` 整屏换 `innerHTML`，时间由请求的回答定；落在 mousedown 与 mouseup 之间，按钮被换掉，`click` 发到公共祖先，委托处理函数找不到 `[data-act]`。本地 Chromium 确定复现：按下 → `render()` → 抬起，到宿主的任务 0 个；不重画 1 个；`drawQueue()` / `renderForm()` 不换这颗按钮，1 个（它们换的是取消键、表单里的还原键）。页面代码与 `main` 相同，是 `main` 上就有的缺陷。
+- 修：指针按下期间 `render` / `drawQueue` / `renderForm` 搁着（`HELD`），抬起后的下一个任务里补画；`click` 先放行；鼠标无键移动与窗口失焦兜底；只认主键。同一复现脚本四种情况都是 1 个。
+- 测试：新页面测试一条，九种变异（三个重画各不搁、搁着的丢掉、`click` 不放行、两个兜底各去掉、任何键都搁、抬起不放行）各红，还原后绿、三个文件逐字节相同。写测试时自己撞上同一竞态一次（记号做在按下之前，被迟到的重画带走）。本地 Chromium 页面测试 18 条全过。
+- 没证实：2026-11-25 两次与今天第一次没有现场，按同一原因记。留下的在 ROADMAP F。
+
+## 2026-12-11 · #94 合并；#95 并入 main；Firefox 页面测试又红一次，这次补上了现场（feat/a3-decoder-cap-measured）
+
+- 用户说“合并”：#94 squash 合并为 `b971c60`。`main` 的树与本分支的基 `fbcc838` 相同（`2a09341`），并入时四个文档的冲突是 squash 丢了祖先关系，全取本分支一侧，合并提交 `afc5411` 的树与 `2975160` 逐字节相同（`edd79ba`）。
+- `afc5411` 上 `test-gui (firefox)` 两次一绿一红（Firefox 162.0）：`test_a_job_runs_from_the_page…` 等 `table.td` 变新鲜 30 s 超时。同一棵树在 `2975160` 上 Firefox 2/2 绿，两个提交上 Chromium / WebKit 8/8 绿；任务是罐装的（约 1 s），不是这一轮每行 12 个包变慢造成的。
+- **现场没留下**：2026-11-25 加的 `_shown` 只包了后面三条测试，这一条没包。这一轮补上这条的三处与删除键的两处；变异（不存在的选择器，4 s）→ 红并印出宿主任务、仓库、页面的 `polling` / `lastJobs` / 字段组，还原 → 本地 Chromium 17 条全过（本容器能跑页面测试：`pip install playwright`，`MMW60_CHROMIUM=/opt/pw-browsers/chromium-1243/chrome-linux64/chrome`；上一条写的“本地没有 Playwright”由此更正）。
+- 原因仍未知，记在 ROADMAP F（含一条没验证的猜测：`api()` 没有超时）。`vendor-drift` 照旧红（工作流读不到 wifi_trx_cal）。
+
+## 2026-12-10 · A3：解码器上限换成实跑底板；校准读数读 12 个包的均值（feat/a3-decoder-cap-measured，numbers-move）
+
+- 接上一条（PR #94，未合并时在它之上另开分支）。`compare.calibrated_td` 读 `assumed.cal_td_packets` = 12 个包的均值（每包留在 `td_cal_packets_db`）；`evaluate_scheme` 在实跑底板上再问一次 `decoder_cap`，新字段 `dec_floor_cal_td_db` / `dec_mcs_cal_td`（`_range`、`_flat`）/ `dec_cal_td_next_margin_db` / `dec_rate_cal_td_mbps` / `power_dec_cal_td`；查表那组不动。
+- 均值的标准误（样本标准差 / √12，18 行实测）：11ac 0.034–0.072 dB，11be 0.018–0.036 dB。读数的变动（均值 − 原来那个包）：11ac 零中频 −0.61 … −0.27 dB，11be 零中频 −0.05 … +0.06，拓扑 A −0.12 … +0.19。合规上限 19 行一行不动（MCS3）；最快也最省的一行与 ay 对 be 的 1.0 / 1.1 不动。
+- **做到一半改了口径**：第一版直接拿 flat 读数问解码器，2.56 GHz 得 MCS6、离线 1.17 dB。但别的解码器列都经解析底板带着 GI 外 ISI，实跑读数是 flat 的。加回去（`calibrated_decoder_floor_db`）：只有两行有分量（ISI −25.92 dB），11ac × 32 −20.74 → −19.59（MCS4，next −1.19 → −2.34），2.56 GHz −20.80 → −19.64（MCS6 → MCS5–6，离 19.63 的线 0.01 dB）。
+- **预期与结果**：ROADMAP 写“2.56 GHz 实跑好 1.9 dB，可能升档”——点估计确实升到 MCS6（10376 Mb/s / 100 pJ/bit；MCS5 是 9224 / 113），但 1.9 dB 里 1.0 dB 是查表带着而实跑没带的 ISI，加回去后这一行压在线上，不能说升了。没预料到的是拓扑 A 的四行（80M、80M × 4、320M、旁路）全部 MCS5 → MCS6：它们的查表底板 −19.5 … −19.6 dB 原来就差 0.01–0.04 dB，实跑好 0.35–0.62 dB。
+- 11be 九行：写法动七行，点估计动五行（拓扑 A 四行 + 2.56 GHz）；320M 865 → 768 pJ/bit，旁路 481 → 427，80M 2418 → 2149，80M × 4 863 → 767。11ac 各行 MCS4 不动。离 MCS6 线 0.34–0.87 dB（2.56 GHz 除外），≥ 19 个标准误。
+- 界面计算层：`table.td` 上游加 `thresholds.be`，新字段组 `table.td+thresholds.be`，`TD_ROW_FIELDS`；旧的完整结果时域部件读成过期。页面没动。
+- 核对：指纹 122 个值逐位相同（引擎没动）；示例 04 / 06 / 09 / 11 全尺寸重跑，只有 04 变（44 行），其余逐字相同；随包基线四份重建，`table` 以外三份只动 provenance 与耗时，`table` 的行里只动 `td_cal_evm_db` 与新增字段。示例 04 约 1.7 → 3 分钟。全量测试（含 slow）474 通过、17 跳过（页面测试：本机没有 Python 版 Playwright，靠 CI 的三个浏览器）；ruff 干净；vendor 118 个文件 verbatim。
+- 测试：`test_compare.py` 一条（6 种变异各红）、`test_guiutil.py` 一条（4 种）、`test_guistore.py` 两条对着基线与期望输出（6 种）；都确认注入、还原后绿。踩到一次：示例在后台跑的同时做源码变异，那次输出作废重跑（变异期间别起读同一份源码的长任务）。
+- **没做 / 留下**（ROADMAP A3）：校准链上的 MCS6 没有 PER 复核；2.56 GHz 的档位由 ISI 的解析式定，没在时域量过；未校准的时域列仍读一个包；解析和加不加那两项仍待用户定。
+
 ## 2026-12-10 · A3：两种读法在两种基准上符号相反——拆开了，候选不成立（feat/a3-readings-sign）
 
 - 上一条的 PR #93 合并为 `265af83`，#92 已回报（对方关）。用户定接着做 A3 校准列剩下的，先诊断（数字不动），再换解码器上限的底板。

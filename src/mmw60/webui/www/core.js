@@ -40,6 +40,15 @@ const S = {
   srcFilter: "all", srcQuery: "", srcOpen: {},
   knobErr: {}, loading: {}, polling: false, pollAgain: false, lastJobs: {},
 };
+/* A redraw replaces the nodes it draws.  One that lands between the press and the release of a pointer takes
+ * the pressed button out of the document, and the browser then has no button to send the click to: the job
+ * is never submitted and nothing says so.  (The answers that redraw the screen arrive on their own time; the
+ * page tests lost clicks this way on Firefox.)  So a redraw asked for while a pointer is down is held, and
+ * runs once the release and the click that follows it have been delivered: held(fn) is true when fn was
+ * put aside. */
+const HELD = { down: false, waiting: new Set() };
+const held = fn => { if (HELD.down) HELD.waiting.add(fn); return HELD.down; };
+function letGo() { HELD.down = false; const w = [...HELD.waiting]; HELD.waiting.clear(); w.forEach(fn => fn()); }
 try { const l = localStorage.getItem("mmw60.lang"); if (l === "en" || l === "zh") S.lang = l; } catch (e) { /* no storage */ }
 try { const t = localStorage.getItem("mmw60.theme"); if (t === "light" || t === "dark") S.theme = t; } catch (e) { /* no storage */ }
 

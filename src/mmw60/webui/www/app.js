@@ -70,6 +70,7 @@ function chrome() {
   document.querySelectorAll("#bottom-nav a").forEach(a => { if (a.dataset.nav === S.screen) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
 }
 function render() {
+  if (held(render)) return;
   const el = $("screen-" + S.screen), same = !el.hidden && el.dataset.drawn === S.screen;
   const opens = same ? [...el.querySelectorAll("details")].map(d => d.open) : null, sx = same && el.querySelector(".sysbox") ? el.querySelector(".sysbox").scrollLeft : 0, y = scrollY;
   SCREENS.forEach(s => { const e = $("screen-" + s); e.hidden = s !== S.screen; if (s !== S.screen) { e.innerHTML = ""; delete e.dataset.drawn; } });
@@ -129,7 +130,7 @@ function toggleForm(open) {
 
 /* ------------------------------------------------------------------ jobs */
 const jobDone = s => s === "done" || s === "error" || s === "cancelled";
-function drawQueue() { chrome(); const q = $("runs-queue"), c = $("selfcheck-run"); const f = $("field-groups"); if (q && S.screen === "runs") { q.innerHTML = runsQueue(); if (c) c.innerHTML = selfcheckRun(); if (f) f.innerHTML = fieldGroups(); } }
+function drawQueue() { if (held(drawQueue)) return; chrome(); const q = $("runs-queue"), c = $("selfcheck-run"); const f = $("field-groups"); if (q && S.screen === "runs") { q.innerHTML = runsQueue(); if (c) c.innerHTML = selfcheckRun(); if (f) f.innerHTML = fieldGroups(); } }
 /* Poll once a second while a job is queued or running, and not otherwise.  A submit sets
  * pollAgain, so a poll that saw the queue idle just before it does not stop. */
 async function poll() {
@@ -167,6 +168,16 @@ async function cancelJob(id) { try { await api("jobs/" + id + "/cancel", {}); } 
 async function deleteResult(id) { try { await api("results/" + id + "/delete", {}); await refreshState(); await show(); } catch (e) { showError(e); } }
 
 /* ------------------------------------------------------------------ events */
+/* redraws wait while the main button, a finger or a pen is down (HELD in core.js).  The click itself lets
+ * them through again before the handler below runs, so what a click asks for is drawn at once; what was put
+ * aside is drawn right after the release.  A release the page never sees (outside the window, a gesture the
+ * browser took over) must not leave the page frozen: the mouse moving with no button down, or the window
+ * losing focus, lets go as well. */
+document.addEventListener("pointerdown", e => { if (e.button === 0) HELD.down = true; }, true);
+document.addEventListener("click", () => { HELD.down = false; }, true);
+["pointerup", "pointercancel"].forEach(t => document.addEventListener(t, () => setTimeout(letGo, 0), true));
+document.addEventListener("pointermove", e => { if (HELD.down && e.pointerType === "mouse" && !(e.buttons & 1)) letGo(); }, true);
+addEventListener("blur", letGo);
 document.addEventListener("click", e => {
   const nav = e.target.closest("a[data-nav]");
   if (nav) { e.preventDefault(); go(nav.dataset.nav); return; }

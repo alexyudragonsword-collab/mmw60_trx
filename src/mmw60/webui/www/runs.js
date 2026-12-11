@@ -165,7 +165,7 @@ function knobRow(k) {
     ${err ? `<div class="kerr" role="alert">${esc(err)}</div>` : ""}</div>`;
 }
 function renderForm() {
-  if (!S.state) return;
+  if (!S.state || held(renderForm)) return;
   const F = S.state.form, shared = F.knobs.filter(k => !k.row_knob), rowk = F.knobs.filter(k => k.row_knob), n = Object.keys(S.study).length;
   const R = S.rep.table && S.rep.table.report, row = R && S.sel ? tableRows(R).find(r => r.label === S.sel) : null;
   const rv = { topology: row ? row.topology : null, waveform: row ? row.waveform : null, upclock_k: row && !isAy(row) ? row.k : null };
