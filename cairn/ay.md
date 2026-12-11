@@ -636,6 +636,7 @@ jcas60（60 GHz 通感一体）要拿 802.11ay 单载波的 Golay 训练场做�
 
 **建了什么**：`ay/preamble.py`，只 import numpy 与 `golay`，**不读规范表**——规范的数（生成 Ga / Gb 的 D_k / W_k、Gu512 / Gv512 的拼法、发送顺序）全是参数；本库自己的调用层是 `edmg.l_cef` / `l_cef_prefix` / `golay_pair_128`（读 `dmg.golay_sequences` 与 `dmg.cef_golay_layout`）。
 “读条目”与“建波形”分两层，是因为两个库 pin 的 spec_sources 不是同一个提交（本库 `65ff5e4`，jcas60 `f9ce3f2`）：波形模块不该替调用方决定读哪一份。
+**2026-12-11 更正：这一节建成时读到的 Ga128 / Gb128 是 2010 年草案（0433r2）的，不是标准的。** spec_sources#57 对照标准更正了 `dmg.golay_sequences`；本库 2026-12-11 重新 pin 到 `0189ee4` 才读到更正后的序列（jcas60 自己 pin 在 `7340e8e`，早已是新的；它拷走的 `ay/preamble.py` 不读表，不受影响）。L-CEF 的 1152 个码片里 576 个变了。下面“算出来的”各条（倒着读、场长、±128 码片零相关区、前缀是 −Ga128、4 径信道）在新序列上重跑仍然全部成立——这些性质对任何按同一递推生成的互补对都成立，所以当时没有一条能看出取错了版本。分两层的理由（两个库的 pin 不同）这次正好兑现：错的是调用层读到的表，波形模块一行没动。细节与数字在 `cairn/spec-sources.md` 的同日一段。
 
 **算出来的**（`tests/test_ay_preamble.py`，都是算的，不是引的）：
 
