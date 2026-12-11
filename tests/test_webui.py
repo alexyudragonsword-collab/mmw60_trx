@@ -598,6 +598,90 @@ def test_a_failed_job_shows_its_error_a_running_one_can_be_cancelled_and_a_resul
     page.close()
 
 
+def _press(page, selector):
+    """Put the mouse on ``selector`` and press, without releasing."""
+    # read in one go: the queue is redrawn once a second while a job runs, and a handle would go stale
+    x, y = page.evaluate("""s => { const e = document.querySelector(s); e.scrollIntoView({block: 'center'});
+                            const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }""",
+                         selector)
+    page.mouse.move(x, y)
+    page.mouse.down()
+
+
+def test_a_redraw_that_lands_while_a_button_is_pressed_does_not_lose_the_click(host, browser):
+    """The answers that redraw the screen arrive on their own time.  A redraw between the press and the
+    release used to take the pressed button out of the document, and the click then went to no button:
+    the job never reached the host and the page said nothing (``test-gui (firefox)``, 2026-11-25 and
+    2026-12-11: ``host jobs []`` with nothing submitting).  Here the redraw is made to land there."""
+    url, state = host
+    page, errors = _open(browser, url)
+    page.click("#nav-runs")
+    run = '#screen-runs [data-job="table_analytic"]'
+    page.wait_for_selector(run)
+    # held while the pointer is down, drawn once it is up.  (The button is marked after the press: before
+    # it, the screen's own late redraw -- the one this test is about -- could still take the mark away.)
+    # Each of the three redraws is held on its own: the screen, the queue with its field groups, the form.
+    marks = {"render": run, "drawQueue": "#field-groups > *", "renderForm": "#form-body > *"}
+    _press(page, "#screen-runs h2")
+    for sel in marks.values():
+        page.eval_on_selector(sel, "e => { e.dataset.before = '1'; }")
+    for fn, sel in marks.items():
+        page.evaluate(f"{fn}()")
+        left = {f: page.evaluate(f"!!document.querySelector('{q}[data-before]')") for f, q in marks.items()}
+        assert all(left.values()), (fn, left)                                     # not redrawn under the press
+    page.mouse.up()
+    for sel in marks.values():                                                    # and not dropped
+        page.wait_for_function(f"!document.querySelector('{sel}[data-before]')", timeout=5000)
+    assert state.jobs.listing() == []
+    # what a click asks for is still drawn at once, not after the release: the click lets redraws through
+    assert page.evaluate("""() => {
+        document.dispatchEvent(new PointerEvent('pointerdown',
+            {pointerType: 'mouse', button: 0, buttons: 1, bubbles: true}));
+        document.querySelector('#nav-table').click();
+        const drawn = !document.getElementById('screen-table').hidden;
+        document.querySelector('#nav-runs').click();
+        return drawn && !document.getElementById('screen-runs').hidden; }""")
+    page.wait_for_selector(run)
+    # the whole screen redrawn under a pressed job button: the job is submitted all the same
+    _press(page, run)
+    page.evaluate("render()")
+    page.mouse.up()
+    _shown(page, state, errors, lambda: page.wait_for_function(
+        "document.querySelectorAll('#screen-runs [data-job-id]').length >= 1", timeout=15000))
+    assert [j["job"] for j in state.jobs.listing()] == ["table_analytic"]
+    _shown(page, state, errors, lambda: page.wait_for_function(
+        "!!document.querySelector('#screen-runs [data-job-id][data-status=\"done\"]')", timeout=30000))
+    # the queue redrawn under a pressed cancel button (the poll does this once a second while a job runs)
+    _set_knob(page, "phy.packet_bytes", HOLDS_AT)
+    page.click("#nav-runs")
+    page.click(run)
+    _shown(page, state, errors, lambda: page.wait_for_selector('#screen-runs [data-cancel]', timeout=20000))
+    _press(page, "#screen-runs [data-cancel]")
+    page.evaluate("drawQueue()")
+    page.mouse.up()
+    _shown(page, state, errors, lambda: page.wait_for_selector('#screen-runs [data-status="cancelled"]', timeout=20000))
+    # a release the page never sees must not leave it frozen: the window losing focus, or the mouse moving
+    # with no button down, lets the held redraw through
+    def pointer(kind, button, buttons):
+        return (f"document.dispatchEvent(new PointerEvent('{kind}', "
+                f"{{pointerType: 'mouse', button: {button}, buttons: {buttons}, bubbles: true}}))")
+
+    for lets_go in ("window.dispatchEvent(new Event('blur'))", pointer("pointermove", -1, 0)):
+        page.evaluate(pointer("pointerdown", 0, 1))
+        page.eval_on_selector(run, "e => { e.dataset.before = '1'; }")
+        page.evaluate("render()")
+        assert page.evaluate(f"!!document.querySelector('{run}[data-before]')"), lets_go
+        page.evaluate(lets_go)
+        assert page.evaluate(f"!document.querySelector('{run}[data-before]')"), lets_go
+    # a press of another button (the context menu's) holds nothing
+    page.eval_on_selector(run, "e => { e.dataset.before = '1'; }")
+    page.evaluate(pointer("pointerdown", 2, 2))
+    page.evaluate("render()")
+    assert page.evaluate(f"!document.querySelector('{run}[data-before]')")
+    assert not errors, errors
+    page.close()
+
+
 def test_a_preview_then_a_full_table_come_back_to_one_result(host, browser):
     url, state = host
     page, errors = _open(browser, url)
