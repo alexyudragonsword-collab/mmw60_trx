@@ -283,9 +283,12 @@ def test_a_job_runs_from_the_page_and_its_result_is_what_the_page_then_shows(hos
     page, errors = _open(browser, url)
     page.click("#nav-runs")
     page.click('#screen-runs [data-job="calibration_be"]')
-    page.wait_for_function("document.querySelectorAll('#screen-runs [data-job-id]').length >= 1", timeout=15000)
-    page.wait_for_function(
-        "!!document.querySelector('[data-part=\"calibration.be\"][data-state=\"fresh\"]')", timeout=30000)
+    # every wait on a job in this test says what happened instead when it times out (``_shown``): the Firefox
+    # run of 2026-12-11 stopped at the table's wait below with nothing but the selector
+    _shown(page, state, errors, lambda: page.wait_for_function(
+        "document.querySelectorAll('#screen-runs [data-job-id]').length >= 1", timeout=15000))
+    _shown(page, state, errors, lambda: page.wait_for_function(
+        "!!document.querySelector('[data-part=\"calibration.be\"][data-state=\"fresh\"]')", timeout=30000))
     done = [j for j in state.jobs.listing() if j["status"] == "done"]
     assert len(done) == 1 and done[0]["job"] == "calibration_be" and done[0]["study"] == state.study
     assert state.store.pick("calibration", state.study)["id"] == done[0]["result_id"]
@@ -293,7 +296,8 @@ def test_a_job_runs_from_the_page_and_its_result_is_what_the_page_then_shows(hos
     assert page.evaluate("!!document.querySelector('[data-part=\"table.analytic\"][data-state=\"stale\"]')")
     # now the table: it builds on that calibration and reads fresh for its own knobs
     page.click('#screen-runs [data-job="table"]')
-    page.wait_for_function("!!document.querySelector('[data-part=\"table.td\"][data-state=\"fresh\"]')", timeout=30000)
+    _shown(page, state, errors, lambda: page.wait_for_function(
+        "!!document.querySelector('[data-part=\"table.td\"][data-state=\"fresh\"]')", timeout=30000))
     tab = state.store.pick("table", state.study)["result"]
     assert tab["built_on"] == {"calibration.be": state.study}
     assert g.freshness(state.study, state.store.envelopes(state.study))["table.analytic"]["state"] == "fresh"
@@ -583,10 +587,12 @@ def test_a_failed_job_shows_its_error_a_running_one_can_be_cancelled_and_a_resul
            lambda: page.wait_for_selector("#screen-runs [data-delete]", state="attached", timeout=30000))
     mine = [e["id"] for e in state.store.entries() if e["origin"] == "user"]
     assert len(mine) == 1
-    page.wait_for_selector(f'[data-delete="{mine[0]}"]', state="attached", timeout=15000)
+    _shown(page, state, errors, lambda: page.wait_for_selector(
+        f'[data-delete="{mine[0]}"]', state="attached", timeout=15000))
     assert page.evaluate("document.querySelectorAll('[data-delete^=\"baseline-\"]').length") == 0
     page.click(f'[data-delete="{mine[0]}"]')
-    page.wait_for_function(f"!document.querySelector('[data-delete=\"{mine[0]}\"]')", timeout=15000)
+    _shown(page, state, errors, lambda: page.wait_for_function(
+        f"!document.querySelector('[data-delete=\"{mine[0]}\"]')", timeout=15000))
     assert [e for e in state.store.entries() if e["origin"] == "user"] == []
     assert not [e for e in errors if "no such luck" not in e], errors
     page.close()

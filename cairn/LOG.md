@@ -3,6 +3,13 @@
 本文件按倒序记录实质性进展 —— 最新条目在本行正下方。每条保持简短（摘要 + 指针），
 结论沉淀进 `cairn/<topic>.md`。
 
+## 2026-12-11 · #94 合并；#95 并入 main；Firefox 页面测试又红一次，这次补上了现场（feat/a3-decoder-cap-measured）
+
+- 用户说“合并”：#94 squash 合并为 `b971c60`。`main` 的树与本分支的基 `fbcc838` 相同（`2a09341`），并入时四个文档的冲突是 squash 丢了祖先关系，全取本分支一侧，合并提交 `afc5411` 的树与 `2975160` 逐字节相同（`edd79ba`）。
+- `afc5411` 上 `test-gui (firefox)` 两次一绿一红（Firefox 162.0）：`test_a_job_runs_from_the_page…` 等 `table.td` 变新鲜 30 s 超时。同一棵树在 `2975160` 上 Firefox 2/2 绿，两个提交上 Chromium / WebKit 8/8 绿；任务是罐装的（约 1 s），不是这一轮每行 12 个包变慢造成的。
+- **现场没留下**：2026-11-25 加的 `_shown` 只包了后面三条测试，这一条没包。这一轮补上这条的三处与删除键的两处；变异（不存在的选择器，4 s）→ 红并印出宿主任务、仓库、页面的 `polling` / `lastJobs` / 字段组，还原 → 本地 Chromium 17 条全过（本容器能跑页面测试：`pip install playwright`，`MMW60_CHROMIUM=/opt/pw-browsers/chromium-1243/chrome-linux64/chrome`；上一条写的“本地没有 Playwright”由此更正）。
+- 原因仍未知，记在 ROADMAP F（含一条没验证的猜测：`api()` 没有超时）。`vendor-drift` 照旧红（工作流读不到 wifi_trx_cal）。
+
 ## 2026-12-10 · A3：解码器上限换成实跑底板；校准读数读 12 个包的均值（feat/a3-decoder-cap-measured，numbers-move）
 
 - 接上一条（PR #94，未合并时在它之上另开分支）。`compare.calibrated_td` 读 `assumed.cal_td_packets` = 12 个包的均值（每包留在 `td_cal_packets_db`）；`evaluate_scheme` 在实跑底板上再问一次 `decoder_cap`，新字段 `dec_floor_cal_td_db` / `dec_mcs_cal_td`（`_range`、`_flat`）/ `dec_cal_td_next_margin_db` / `dec_rate_cal_td_mbps` / `power_dec_cal_td`；查表那组不动。
