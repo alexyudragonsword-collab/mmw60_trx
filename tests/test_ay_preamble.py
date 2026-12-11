@@ -66,12 +66,28 @@ def test_copied_alone_into_another_package_it_builds_the_same_field(tmp_path):
 
 @pytest.mark.parametrize("n", [128, 64, 32])
 def test_the_recursion_read_backwards_is_the_pair_the_standard_lists(n):
-    ga, gb = preamble.pair_from_recursion(SEQ[f"d_{n}"], SEQ[f"w_{n}"])
-    assert np.array_equal(ga, np.asarray(SEQ[f"ga{n}"], dtype=float))
-    assert np.array_equal(gb, np.asarray(SEQ[f"gb{n}"], dtype=float))
+    # the 32-chip pair has an entry of its own since spec_sources#57: no final text to check it against,
+    # so it is tagged unverified there while the 128- and 64-chip pairs were corrected and stay ``spec``
+    seq = SEQ if n != 32 else spec.value("dmg.golay_sequences_32")
+    assert spec.survey("dmg.golay_sequences").source == "spec"
+    assert spec.survey("dmg.golay_sequences_32").source == "survey"
+    ga, gb = preamble.pair_from_recursion(seq[f"d_{n}"], seq[f"w_{n}"])
+    assert np.array_equal(ga, np.asarray(seq[f"ga{n}"], dtype=float))
+    assert np.array_equal(gb, np.asarray(seq[f"gb{n}"], dtype=float))
     assert golay.is_complementary(ga, gb)
-    fwd_a, _ = golay.golay_pair(SEQ[f"d_{n}"], SEQ[f"w_{n}"])
+    fwd_a, _ = golay.golay_pair(seq[f"d_{n}"], seq[f"w_{n}"])
     assert not np.array_equal(fwd_a, ga)                      # the reversal is not a no-op
+
+
+def test_the_128_chip_pair_is_the_one_the_final_standard_lists():
+    """spec_sources#57 corrected the entry: until then it held the 2010 draft's pair (0433r2), which
+    shares only the first 17 chips of Ga128 with the standard's.  The recursion's own D and W pin which
+    of the two this tree reads -- a re-pin back to the draft would pass every self-consistency check."""
+    assert list(SEQ["d_128"]) == [1, 8, 2, 4, 16, 32, 64]
+    assert list(SEQ["w_128"]) == [-1, -1, -1, -1, 1, -1, -1]
+    draft_a, draft_b = preamble.pair_from_recursion([64, 32, 16, 1, 8, 2, 4], [1, 1, 1, 1, -1, -1, 1])
+    assert np.array_equal(draft_a[:17], GA[:17]) and draft_a[17] != GA[17]
+    assert int(np.sum(draft_a != GA)) == int(np.sum(draft_b != GB)) == 64
 
 
 def test_the_512_chip_sequences_and_both_orders_of_the_field():

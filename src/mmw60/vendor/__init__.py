@@ -33,9 +33,13 @@ Pins:
 
 * ``wifitrx`` — wifi_trx_cal, the SHA in every file's first line.
 * ``spec_sources`` — ``alexyudragonsword-collab/spec_sources`` @
-  ``65ff5e44146d257f2a26955cf0af0eb005fbd308`` (spec_sources#48, PR #49: the
-  EDMG OFDM training fields, the DMG CEF layout, hFilt and the Golay
-  sequences; before: 25b2c5e for #43's PR #46, the rho = 2 codeword,
+  ``0189ee4938852dc3f4f55bad9ac0c2b89517a0b8`` (its #50, #54, #57, #59, #65,
+  #66 and fmcw_radar#46 at once: #57 corrects the 128- and 64-chip Golay
+  pairs this library's L-CEF is built from and moves the 32-chip pair to a
+  key of its own, #59 corrects BRPIFS, the rest are new entries; before:
+  65ff5e4 for spec_sources#48's PR #49, the EDMG OFDM training fields, the
+  DMG CEF layout, hFilt and the Golay sequences, 25b2c5e for #43's PR #46,
+  the rho = 2 codeword,
   563cff4 for #43's PR #44, a9af261 for its 0.6.0
   and mmw60_trx#63, 76ee72a for
   spec_sources#33 with its 0.5.0 and the

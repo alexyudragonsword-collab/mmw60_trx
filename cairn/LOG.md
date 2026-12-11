@@ -3,6 +3,16 @@
 本文件按倒序记录实质性进展 —— 最新条目在本行正下方。每条保持简短（摘要 + 指针），
 结论沉淀进 `cairn/<topic>.md`。
 
+## 2026-12-11 · 重新 pin spec_sources `65ff5e4` → `0189ee4`：L-CEF 原来建在草案的 Golay 序列上（feat/repin-spec-sources，指纹不动）
+
+- #95 合并为 `c8f587e`（用户说“合并”；页面丢点击的修复一并进了）。用户定接着做 ROADMAP F 里记的重新 pin。上游又走了一步，pin 到当前 `main` 的 `0189ee4`（落后 19 个提交，不是记下时的 18）。
+- 9 个 vendor 文件里 3 张表变了：`ieee80211` 58 → 68 条、`frontend60` 7 → 28、`regulatory` 4 → 16；合并表 218 → 261（spec 116 → 156、derived 15 → 17、survey 4 → 5、assumed 83）。逐条比过：已有条目里改了值的只有 `dmg.golay_sequences` 与 `dmg.phy_timing#brpifs_s`（2.0e-05 → 4.4e-05，本库不读）；`fcc15255.eirp_avg_dbm` 只改 note。
+- **Golay**：Ga128 / Gb128 各 64 / 128 个码片不同（Ga128 前 17 个相同；上游说明写 16）；标准 L-CEF 1152 码片里 576 个不同，两种排法都是。旧表的 D = [64 32 16 1 8 2 4]、W = [+1 +1 +1 +1 −1 −1 +1] 是 0433r2（2010 草案）的，新表 D = [1 8 2 4 16 32 64]、W = [−1 −1 −1 −1 +1 −1 −1]。
+- **被推翻的判断**：2026-11-25 那一轮（#89）把 `edmg.l_cef` 叫“标准的 L-CEF”，依据是条目自洽（列出的 = 递推的、互补、零相关区）。这些在草案序列上同样全过；自洽分不出版本。现在测试另钉 D、W 的值与对草案的差别（旧表放回去：`test_ay_preamble.py` 4 条红，还原 14 条绿）。
+- 32 长的一对上游移到 `dmg.golay_sequences_32` 并标未核实；本库的测试改从新键读。
+- 核对：指纹 122 个值逐位相同（换 pin 前后各录一次，同一目录）；`vendor_check --strict` 118 个文件全 verbatim、没有过时的 pin；随包基线四份重建（规范摘要变了），与旧的只差 provenance 与耗时——数字见提交信息。
+- 留下的在 ROADMAP F：回报上游（它 #57 那行“mmw60_trx 不读这条”已不成立）还没做；新到的 TRN / 长 Golay / Rapp p / 阵列失配条目没有接。
+
 ## 2026-12-11 · Firefox 页面测试偶发失败的原因：重画落在按下与抬起之间，点击丢了（feat/a3-decoder-cap-measured，数字不动）
 
 - 接下一条。补了现场的提交 `7ac47e2` 上 `test-gui (firefox)` 又是一绿一红（两条测试），这次读得出来：`host jobs []`，页面 `submitting: []`、`lastJobs: {}`、`polling: false`、提示条没出——**任务没提交**，不是“跑完了页面没刷新”。
