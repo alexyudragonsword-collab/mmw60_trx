@@ -18,6 +18,7 @@ python examples/12_liu2025_channel_sensitivity.py   # 原文 MCS4 平台：信�
 python examples/13_liu2025_pa_share.py   # 原文平台用它自己的 ideal 曲线反推损伤份额，对本库字面工作点（约 17 分钟）
 python examples/14_liu2025_ideal_receiver_candidates.py   # 原文 ideal 16-QAM 门槛：信道 / 接收机候选逐项量，再看组合（4 核约 63 分钟，--cache 可分段）
 python examples/15_ay_on_the_shared_front_end.py   # 802.11ay 两种波形在共享前端上：PAPR、单开各项、底板与合规上限、同 PA 上 SC 对 OFDM 的回退与速率、校准链与逐项残差、速率 × 距离、多径（约 4.5 分钟）
+python examples/16_ay_sc_cfo_residual.py   # ay 单载波接收机的载波频偏估计残差按 SNR：估计器本身（白噪声）、加预设的 LO 相噪、整条校准链三行进条目 derived.ay_sc_cfo_residual_hz，旁列一阶公式与 CRB；另列不影响它的与没校准时影响它的各项（4 核机器上串行约 30 分钟；mmw60_trx#97，jcas60 发来）
 python tools/vendor_check.py --strict --siblings wifi_trx_cal=/path/to/wifi_trx_cal
 ```
 
