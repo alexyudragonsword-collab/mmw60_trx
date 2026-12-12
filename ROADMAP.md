@@ -135,6 +135,10 @@ Liu 2025 的 Rapp 参数（TGad 原文 2026-11-13 已读：回退从 Psat 算、
 ### C11. 规范表迁到 spec_sources 时留下的（见 `cairn/LOG.md` 2026-11-13 两条、`cairn/spec-sources.md` §制度，mmw60_trx#21 / #23）
 - **留在本地的 4 条 survey 不是文献**：`survey.clock_profile_wu19`、`survey.clock_profile_wu19_x10`、`survey.clock_profile_wu19_x9`（2026-11-14 加，拓扑 A 的 54.0 GHz LO）的值是本仓库 `data/clock_profiles/` 里的文件名（pll_simulator 的模型输出），`survey.dsp_ip_dpd_poly_p4` 是姊妹库 dsp_ip 的综合估计。标的是 survey，但“未核实的文献数字”这个意思对它们不成立；spec_sources 不收（`tests/test_extraction.py::MMW60_STAYS`），标签由本库定。改标签就得改键名（`survey.` 前缀），示例 04 / 06 打印这些键名，期望输出会动，所以搬家（#21）和 0.2.0 的改名（#23）都没有动它们；共享库改名用的别名机制只在它自己的表里，本地表要改名得自己留旧名的读法。复现：`python -c "from mmw60 import spec; print(sorted(spec.load_table()))"` 里的四条 `survey.`。
 
+### C13. CI 本身的（2026-12-12 记，都不是哪一次改动带来的）
+- **关 JIT 的测试作业贴着 40 分钟的上限跑**（`ci.yml` 的 `test (3.12, 0)`，`timeout-minutes: 40`）：最近 9 次的用时 20.9 / 24.4 / 24.5 / 28.4 / 35.2 / 37.5 / 38.1 / 38.2 / 38.7 分钟（提交 `27bd619` 两次、`e12c5ca`、`cf2cf0a`、`c789531` 两次、`4b3b41b` 两次、`c8f587e`；复现：各提交的 check-runs 里这一项的起止时间），都过了，最慢的离上限 1.3 分钟。同一提交的两次能差 3 分钟，不同提交之间差到 18 分钟，带 JIT 的两个作业同样 13–25 分钟地摆，所以多半是 runner 的快慢，不是测试变多；但再慢一点就会因超时变红，而那种红不是任何改动的。没有动：要动是把上限放宽，或把这一项里与 JIT 无关的测试分出去（它为的只是 `MMW60_NO_JIT=1` 下逐位相同）。
+- **`vendor-drift` 在每个提交上都红**（`main` 上也是）：作业在克隆姊妹库时就失败（`remote: Repository not found`，工作流的令牌读不到 wifi_trx_cal），还没开始比。每个 PR 上都要说明一次“不是这次的”；真有 vendor 漂移时它也分不出来。本地 `tools/vendor_check.py --strict` 在姊妹库都检出时是 118 个文件全 verbatim（少一个姊妹库时那几个文件报 skip，不算过）。要修得给工作流一个读得到三个姊妹库的凭据，是仓库设置里的事。
+
 ## F. 图形界面（已落地：计算层 `guiutil`、结果仓库 `guistore` 与随包基线、宿主与队列 `webhost` / `appbridge`、页面 `webui/www`、手机外壳 `android/`、`tools/gui_report.py` / `gui_baseline.py`、`cairn/gui.md`；下面是没做的）
 - **手机外壳没上过真机**（`android/`；`cairn/gui.md` §7）。模拟器（API 34，x86_64）上跑通的：自检 777 个数里 570 个与基线逐位相同、最大偏差 3.6e-15、27 s；页面经桥画出 21 行；返回键先退一屏、在第一屏才退出应用；横竖屏不重载页面；系统深色模式页面看得见（2026-11-21，5 条设备测试）。没有验证的：
   ① arm64 上的数值（另一套 libm / BLAS 内核）——页面的运行台现在有自检入口，装到真机上点一下就有答案，没有人点过；② 手机上各任务要多久：页面写的是 4 核桌面量的引用值，旁边会出现本机跑过的时间和自检量到的解析列耗时，但真机上一个数都没有；完整规模的阵列 / SC 对 OFDM 在手机内存里跑不跑得下也没试；
