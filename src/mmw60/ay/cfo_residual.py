@@ -33,7 +33,9 @@ phase) is printed too: the lag-P estimate is not the efficient one.
 """
 from __future__ import annotations
 
+import copy
 import dataclasses as dc
+import inspect
 
 import numpy as np
 
@@ -41,6 +43,7 @@ from .. import spec
 from ..calcheck import run_cal_ay
 from ..config import ChannelConfig, ay_60ghz
 from ..frontend import Frontend60
+from ..rx import cfo as cfo_est
 from ..sim.link import LinkSim
 
 #: in-band SNR points [dB]: per chip, noise bandwidth = the chip rate (``sim.ay_link``)
@@ -139,9 +142,11 @@ def header(cfg) -> dict:
     period, periods = sim.stf_period, sim.stf_periods
     pre = spec.survey("assumed.ay_preamble")
     pn = cfg.lo.phase_noise
+    # the periods the link's estimator skips: its own default (``sim.ay_link`` calls it without one)
+    skip = int(inspect.signature(cfo_est.stf_coarse_cfo).parameters["skip_periods"].default)
     return {"waveform": cfg.waveform, "carrier_hz": float(cfg.carrier_hz), "fs_hz": float(sim.phy.native_fs),
-            "period": int(period), "periods": int(periods), "skip_periods": 1,
-            "products": int((periods - 2) * period), "field_chips": int(period * periods),
+            "period": int(period), "periods": int(periods), "skip_periods": skip,
+            "products": int((periods - 1 - skip) * period), "field_chips": int(period * periods),
             "range_hz": float(d["cfo_range_hz"]), "cfo_true_hz": float(d["cfo_hz"]),
             "xo_ppm": [float(cfg.xo_ppm_tx), float(cfg.xo_ppm_rx)], "estimator": d["cfo_estimation"],
             "preamble": {"key": pre.key, "source": pre.source},
@@ -173,7 +178,6 @@ def build(cfg=None, fe: Frontend60 | None = None, quick: bool = False, progress=
         if how == "calibrated":
             f = fe if fe is not None else Frontend60.from_config(c)
             run = run if run is not None else run_cal_ay(f, c)
-            import copy
             sim = LinkSim(c, frontend=f, chains=copy.deepcopy(run.chains[:2]))
         else:
             sim = LinkSim(c)

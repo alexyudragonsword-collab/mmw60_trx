@@ -86,6 +86,10 @@ def test_the_error_is_the_links_own_estimate_and_the_estimator_named():
     again = [sim.packet(20.0, rng) for _ in range(3)]
     assert np.array_equal(e, [p.rx.cfo_hat_hz - p.cfo_true_hz for p in again])
     assert again[0].cfo_true_hz == sim.cfo.cfo_hz == pytest.approx(40e-6 * 60.48e9)
+    # the rms carries the mean; the 95 % point and the largest are of the magnitude
+    s = cr.stats(np.array([-3.0, -3.0, -3.0, -5.0]))
+    assert (s["rms_hz"], s["mean_hz"], s["max_abs_hz"]) == (pytest.approx(np.sqrt(13.0)), -3.5, 5.0)
+    assert s["p95_abs_hz"] == pytest.approx(4.7) and s["mean_se_hz"] == pytest.approx(np.sqrt(0.75) / 2)
     h = cr.header(ay_60ghz("ay_sc"))
     assert (h["period"], h["periods"], h["products"], h["field_chips"]) == (128, 16, 1792, 2048)
     assert h["range_hz"] == pytest.approx(1.76e9 / 256) and h["estimator"] == "stf"

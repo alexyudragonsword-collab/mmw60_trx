@@ -1,0 +1,144 @@
+engine: upclocked wifitrx time-domain baseband (linearised PA / PN models, no cycle-accurate PLL) -- spur / IM conclusions not endorsed
+mmw60 0.3.0; full; ay_sc at 60.48 GHz, 1.76 Gchip/s; crystals 20 + 20 ppm: offset 2.4192 MHz
+[spec] = read in the original, quoted in data/spec; [survey, unverified] = read from a search snippet only; [assumed] = this library's choice; [derived] = computed from entries
+
+== 1. what the estimate runs on ==
+training field: 128 chips x 16 = 2048 chips (assumed.ay_preamble [assumed]); this library's field, not the standard's L-STF
+estimator: 'stf' — phase of the lag-128 autocorrelation over 1792 products (the first 1 period skipped), one sample per chip after the matched filter; range +/-6.875 MHz; no finer step after it
+SNR: in band, per chip (noise bandwidth = the chip rate)
+the preset's LO phase noise: pole_zero, -93 dBc/Hz, pole 1 MHz, zero 100 MHz, applied on both sides (assumed.pn_apply_sides [assumed])
+the preset's channel: tdl_exp, rms delay 7 ns (assumed.cr_rms_delay_ns [assumed]); every row but 'CR channel' is flat
+error = estimate - true offset [Hz]; rms includes the mean; p95 and max are of |error|; mean +/- its standard error
+
+== 2. the accepted rows (data/spec: derived.ay_sc_cfo_residual_hz) ==
+(formula, white noise alone: fs / (2 pi P) x sqrt(P / (M^2 SNR) + 1 / (2 M SNR^2)), P = the period, M = the products; CRB: a tone of the field's length in white noise, amplitude and phase unknown)
+
+ideal chain — AWGN; PA, converters, IQ, leakage, DC and phase noise off; the preset's crystals (offset +2.4192 MHz, 2 blocks, zero_if_chain, 4000 packets per point)
+ SNR dB       rms       p95       max      mean     +/-   formula rms/form.      CRB
+      0     39849     77006    148714     -5612     624     39078      1.02     7403
+      5     14220     28218     65328     -2019     223     13928      1.02     4163
+     10      5777     11278     22543      -461      91      5697      1.01     2341
+     15      2708      5307     10120      -115      43      2715      1.00     1316
+     20      1432      2818      5473       -41      23      1429      1.00      740
+     30       434       841      1641       -11       7       438      0.99      234
+
+phase noise — the preset's LO phase noise on, nothing else (offset +2.4192 MHz, 2 blocks, zero_if_chain, 4000 packets per point)
+ SNR dB       rms       p95       max      mean     +/-   formula rms/form.      CRB
+      0     42577     83258    157321     -5964     667     39078      1.09     7403
+      5     18194     35335     61278     -1624     287     13928      1.31     4163
+     10     12924     25734     46295      -420     204      5697      2.27     2341
+     15     11978     23407     52996      -502     189      2715      4.41     1316
+     20     11642     22824     38463       193     184      1429      8.15      740
+     30     11649     22490     48911       -40     184       438     26.57      234
+
+preset chain, calibrated — the same after wifitrx's sequence (offset +2.4192 MHz, 2 blocks, zero_if_chain, 4000 packets per point)
+ SNR dB       rms       p95       max      mean     +/-   formula rms/form.      CRB
+      0     43516     84749    164634     -6859     679     39078      1.11     7403
+      5     18403     36307     82982     -2538     288     13928      1.32     4163
+     10     13198     25788     52261      -684     208      5697      2.32     2341
+     15     11992     23269     50218      -204     190      2715      4.42     1316
+     20     11596     22738     44953      -458     183      1429      8.11      740
+     30     11593     22764     47275      -475     183       438     26.44      234
+
+== 3. what does not move it, and what does when left uncalibrated ==
+
+no offset — both crystals at 0 ppm (offset +0.0000 MHz, 2 blocks, zero_if_chain, 1000 packets per point)
+ SNR dB       rms       p95       max      mean     +/-   formula rms/form.      CRB
+      0     40937     79589    139249      1001    1294     39078      1.05     7403
+      5     13424     25878     52316       581     424     13928      0.96     4163
+     10      5704     11391     21059       127     180      5697      1.00     2341
+     15      2655      5161      8229       -63      84      2715      0.98     1316
+     20      1406      2745      5404         9      44      1429      0.98      740
+     30       434       850      1473        21      14       438      0.99      234
+
+offset reversed — both crystals' signs flipped (offset -2.4192 MHz, 2 blocks, zero_if_chain, 1000 packets per point)
+ SNR dB       rms       p95       max      mean     +/-   formula rms/form.      CRB
+      0     39498     77884    124576      5986    1235     39078      1.01     7403
+      5     14523     28477     47541      1857     455     13928      1.04     4163
+     10      6079     11799     17933       787     191      5697      1.07     2341
+     15      2646      5336      9980        87      84      2715      0.97     1316
+     20      1393      2800      4881        30      44      1429      0.97      740
+     30       439       851      1540        13      14       438      1.00      234
+
+64 blocks — the preset's packet length (offset +2.4192 MHz, 64 blocks, zero_if_chain, 250 packets per point)
+ SNR dB       rms       p95       max      mean     +/-   formula rms/form.      CRB
+      0     39388     77451    122107     -4794    2473     39078      1.01     7403
+      5     14156     28013     48299     -1424     891     13928      1.02     4163
+     10      5654     11031     18449      -223     357      5697      0.99     2341
+     15      2561      5253      8602      -142     162      2715      0.94     1316
+     20      1465      2893      4396       -97      92      1429      1.03      740
+     30       437       923      1216       -16      28       438      1.00      234
+
+behavioural — the same without the chain (no filters, no converters' rate) (offset +2.4192 MHz, 2 blocks, behavioural, 1000 packets per point)
+ SNR dB       rms       p95       max      mean     +/-   formula rms/form.      CRB
+      0     38388     75461    144659      -790    1214     39078      0.98     7403
+      5     13628     26617     47096       129     431     13928      0.98     4163
+     10      5763     11855     20183        13     182      5697      1.01     2341
+     15      2725      5351      8433      -116      86      2715      1.00     1316
+     20      1404      2775      4719        -1      44      1429      0.98      740
+     30       428       838      1659        -5      14       438      0.98      234
+
+CR channel — the preset's multipath stand-in, one realisation per packet (offset +2.4192 MHz, 2 blocks, zero_if_chain, 500 packets per point)
+ SNR dB       rms       p95       max      mean     +/-   formula rms/form.      CRB
+      0     41157     78570    131074     -7753    1808     39078      1.05     7403
+      5     14615     28930     42834     -3182     638     13928      1.05     4163
+     10      5956     11706     17834      -286     266      5697      1.05     2341
+     15      2673      5251      7464       -74     120      2715      0.98     1316
+     20      1371      2751      5050        35      61      1429      0.96      740
+     30       432       833      1424        36      19       438      0.99      234
+
+PA alone — the preset's PA at its back-off (offset +2.4192 MHz, 2 blocks, zero_if_chain, 1000 packets per point)
+ SNR dB       rms       p95       max      mean     +/-   formula rms/form.      CRB
+      0     38604     76264    142675     -6649    1203     39078      0.99     7403
+      5     13426     26004     43754     -2452     417     13928      0.96     4163
+     10      5759     11007     17675      -612     181      5697      1.01     2341
+     15      2717      5381      9143       -42      86      2715      1.00     1316
+     20      1458      2843      5069         2      46      1429      1.02      740
+     30       444       869      1388        17      14       438      1.01      234
+
+converters alone — the preset's DAC and ADC (offset +2.4192 MHz, 2 blocks, zero_if_chain, 1000 packets per point)
+ SNR dB       rms       p95       max      mean     +/-   formula rms/form.      CRB
+      0     39851     75903    130227     -5598    1248     39078      1.02     7403
+      5     13772     27781     48050     -1968     431     13928      0.99     4163
+     10      5670     10900     18925      -680     178      5697      1.00     2341
+     15      2758      5454      8635      -100      87      2715      1.02     1316
+     20      1447      2872      4610       -84      46      1429      1.01      740
+     30       430       840      1865       -16      14       438      0.98      234
+
+IQ mismatch alone (raw) — uncalibrated (offset +2.4192 MHz, 2 blocks, zero_if_chain, 1000 packets per point)
+ SNR dB       rms       p95       max      mean     +/-   formula rms/form.      CRB
+      0     88798    147283    225845    -78254    1327     39078      2.27     7403
+      5     76061    100904    123514    -74232     524     13928      5.46     4163
+     10     73181     85095     96084    -72823     229      5697     12.85     2341
+     15     72299     78143     83814    -72211     113      2715     26.63     1316
+     20     72252     75331     78610    -72226      61      1429     50.56      740
+     30     72099     73122     74531    -72096      20       438    164.45      234
+
+TX LO leakage alone (raw) — uncalibrated (offset +2.4192 MHz, 2 blocks, zero_if_chain, 1000 packets per point)
+ SNR dB       rms       p95       max      mean     +/-   formula rms/form.      CRB
+      0     41875     82608    155474     -8664    1296     39078      1.07     7403
+      5     14817     28486     52237     -3767     453     13928      1.06     4163
+     10      6686     13237     21848     -2487     196      5697      1.17     2341
+     15      3656      7037     13635     -2226      92      2715      1.35     1316
+     20      2555      4552      6423     -2072      47      1429      1.79      740
+     30      2118      2808      3740     -2064      15       438      4.83      234
+
+RX DC alone (raw) — uncalibrated; the lead-in DC removal on, as everywhere (offset +2.4192 MHz, 2 blocks, zero_if_chain, 1000 packets per point)
+ SNR dB       rms       p95       max      mean     +/-   formula rms/form.      CRB
+      0     40149     79094    141096     -5039    1260     39078      1.03     7403
+      5     14441     28594     46807     -1588     454     13928      1.04     4163
+     10      5466     10531     19912      -110     173      5697      0.96     2341
+     15      2656      5035      8975      -230      84      2715      0.98     1316
+     20      1449      2802      5146       -87      46      1429      1.01      740
+     30       452       843      1790       -18      14       438      1.03      234
+
+preset chain, raw — everything the preset has, nothing calibrated (offset +2.4192 MHz, 2 blocks, zero_if_chain, 1000 packets per point)
+ SNR dB       rms       p95       max      mean     +/-   formula rms/form.      CRB
+      0     90345    156962    202563    -77773    1454     39078      2.31     7403
+      5     81083    114015    147071    -78271     669     13928      5.82     4163
+     10     76466     98975    118970    -75263     427      5697     13.42     2341
+     15     76498     95568    121918    -75509     388      2715     28.17     1316
+     20     75750     94929    113645    -74885     361      1429     53.00      740
+     30     76256     95419    128656    -75296     382       438    173.93      234
+
+[~s]
