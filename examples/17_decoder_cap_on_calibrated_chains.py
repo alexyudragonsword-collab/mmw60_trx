@@ -1,0 +1,192 @@
+"""Example 17 — the decoder cap on the calibrated chains, checked by packet error rate (ROADMAP A3).
+
+The comparison table's decoder cap on a calibrated chain (example 04 §4b,
+right of the bar) is read off an EVM: the chain's floor, measured on a flat
+channel with no noise, is taken as one more noise term against the
+ideal-chain thresholds.  Every 802.11be row lands on MCS6, 0.3-0.9 dB over
+that MCS's line — and most of that floor is PA distortion, not Gaussian
+noise.  Example 05 checks the rule by PER on the raw chain; this example
+runs coded packets on the calibrated ones.
+
+Each row is the table's own: the same schemes, the same front-end instance,
+the same calibration (wifitrx's sequence on the row's own chains at the
+preset back-off, no DPD; topology A's chip as built), flat channel.
+
+1. what is checked, and with what;
+2. what the table says of each row: the calibrated floor, the cap from it,
+   how far the floor is over the cap's line;
+3. the packet error rate at the cap MCS and at the one above: the SNR at
+   PER 1e-2 the rule predicts, the one measured, and the **equivalent
+   floor** — the noise term that would put the crossing where it was
+   measured — beside the EVM floor;
+4. the cap asked again from the equivalent floor, with the interval of the
+   measured crossing carried through.
+
+The sweeps run on a flat channel: what they check is the cap without the
+channel's tail beyond the guard interval.  The rows where that tail moves
+the floor are marked in section 2; the tail itself stays an analytic term.
+
+The computation is ``mmw60.capcheck.build``; this file names the preset and
+prints.
+
+    python examples/17_decoder_cap_on_calibrated_chains.py [--quick] [--jobs N] [--cache DIR] [--json FILE]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "src"))
+
+from mmw60 import ENGINE_BANNER, __version__, capcheck, spec       # noqa: E402
+
+
+def tag(key):
+    src = spec.survey(key).source
+    return f"{key} [{'survey, unverified' if src == 'survey' else src}]"
+
+
+def _f(v, fmt="{:.2f}", none="never"):
+    return none if v is None else fmt.format(v)
+
+
+def _iv(ci, none="—"):
+    if not ci or any(v is None for v in ci):
+        return none
+    return f"[{ci[0]:.2f}, {ci[1]:.2f}]"
+
+
+def print_header(h: dict, quick: bool) -> None:
+    fe, src = h["frontend"], h["frontend_from"]
+    print(f"mmw60 {__version__}; {'QUICK' if quick else 'full'}; the comparison table's {h['standard']} rows on the "
+          f"table's front end (built from the {src['topology']} K = {src['k']} preset at "
+          f"{src['carrier_hz'] / 1e9:.2f} GHz, as example 04 builds it)")
+    print("[spec] = read in the original, quoted in data/spec; [survey, unverified] = read from a search snippet "
+          "only; [assumed] = this library's choice; [derived] = computed from entries")
+    print("\n== 1. what is checked ==")
+    print(f"front end (one instance for every row): PA {fe['pa']}, back-off {fe['obo_db']:g} dB from "
+          f"{fe['obo_reference']}, Pout {fe['pout_dbm']:.1f} dBm; LO IPN {fe['lo_ipn_dbc']:.1f} dBc")
+    print(f"the rule (frontend/grid.py::decoder_cap): the highest MCS whose ideal-chain threshold T "
+          f"(data/spec/per_thresholds.yaml, PER {h['target_per']:g}) the floor clears by "
+          f"{h['cap_margin_db']:g} dB ({tag('assumed.decoder_cap_margin_db')}); the SNR it then needs is "
+          f"-10 log10(10^(-T/10) - 10^(floor/10))")
+    print(f"the floor: mean EVM of {h['floor_packets']} packets on the calibrated chain, flat channel, no noise "
+          f"({tag('assumed.cal_td_packets')})")
+    print("the check: coded packets on that same chain; equivalent floor = "
+          "10 log10(10^(-T/10) - 10^(-SNR measured/10)), the noise term that would put the crossing where it was measured")
+    if quick:
+        print("sweeps: QUICK — three thin points each; the numbers below mean nothing")
+    else:
+        print(f"sweeps: 1 dB grid from {h['grid_db'][0]:+g} to {h['grid_db'][-1]:+g} dB round the prediction, "
+              f"{h['packets']} packets or {h['errors']} errors a point; the two points bracketing PER "
+              f"{h['target_per']:g} run on to {h['refine_errors']} errors or {h['refine_max_packets']} packets; "
+              "intervals are 95 % bootstrap")
+    print("SNR = per active subcarrier Es/N0; channel flat (the channel's tail beyond the guard interval is not in "
+          "the sweep)")
+
+
+def print_table(rows: list[dict]) -> None:
+    print("\n== 2. what the table says (example 04 §4b, right of the bar) ==")
+    print(f"{'row':<46} {'chains':<14} {'floor':>7} {'cap':>5} {'over its line':>13}   with the channel's tail")
+    for r in rows:
+        lo, hi = r["cap_with_tail_range"]
+        tail = (f"floor {r['floor_with_tail_db']:.2f}, cap "
+                + (f"MCS{hi}" if lo == hi else f"MCS{lo}-{hi}") if abs(r["floor_with_tail_db"] - r["floor_db"]) >= 0.005
+                else "same")
+        print(f"{r['label']:<46} {r['source']:<14} {r['floor_db']:7.2f} {'MCS' + str(r['cap']):>5} "
+              f"{r['margin_db']:+10.2f} dB   {tail}")
+    print("chains: run_cal_at = wifitrx's sequence on the row's own chains; chip_as_built = topology A's chip, "
+          "calibrated as it is built.  'over its line' = how far the floor is under T + margin of the cap MCS.")
+
+
+def print_rows(rows: list[dict]) -> None:
+    print("\n== 3. the packet error rate on the calibrated chains ==")
+    print(f"{'row':<46} {'MCS':>4} {'T':>6} {'predicted':>9} {'measured':>9} {'interval':<16} {'meas-pred':>9} "
+          f"{'eq. floor':>9} {'interval':<18} {'eq-EVM floor':>12}")
+    for r in rows:
+        for c in r["checks"]:
+            print(f"{r['label']:<46} {c['mcs']:>4} {c['threshold_db']:6.2f} {_f(c['predicted_snr_db']):>9} "
+                  f"{_f(c['measured_snr_db']):>9} {_iv(c['measured_ci_db']):<16} "
+                  f"{_f(c['delta_db'], '{:+.2f}', '—'):>9} "
+                  f"{_f(c['floor_eq_db'], '{:.2f}', '—'):>9} {_iv(c['floor_eq_ci_db']):<18} "
+                  f"{_f(c['floor_gap_db'], '{:+.2f}', '—'):>12}")
+    print("predicted 'never' = the floor alone is over that MCS's threshold; measured 'never' = no crossing inside the "
+          "grid.  eq-EVM floor > 0: the decoder sees more than the EVM reading says.")
+    print("\npoints (SNR:errors/packets):")
+    for r in rows:
+        for c in r["checks"]:
+            sw = c["sweep"]
+            print(f"  {r['label']} MCS{c['mcs']}: "
+                  + " ".join(f"{s:g}:{e}/{n}" for s, e, n in zip(sw["snr_db"], sw["n_errors"], sw["n_packets"])))
+    print("\n== 4. the cap asked again from the equivalent floor of the cap MCS ==")
+    print(f"{'row':<46} {'cap (table)':>11} {'eq. floor':>9} {'cap (PER)':>10} {'over its line':>13}  verdict")
+    for r in rows:
+        rng = r["cap_measured_range"]
+        if r["cap_measured"] is None and not rng:
+            cap = "—"
+        elif not rng or rng[0] == rng[1]:
+            cap = f"MCS{r['cap_measured']}"
+        else:
+            cap = f"MCS{rng[0]}-{rng[1]}"
+        print(f"{r['label']:<46} {'MCS' + str(r['cap']):>11} {_f(r['floor_eq_db'], '{:.2f}', '—'):>9} {cap:>10} "
+              f"{_f(r['margin_measured_db'], '{:+.2f} dB', '—'):>13}  {r['verdict']}")
+    print("holds = the whole interval of the equivalent floor keeps the table's cap; on the line = the interval "
+          "straddles the cap's line; does not hold = the whole interval is under it.")
+    s = capcheck.summary({"rows": rows})
+    g = s["floor_gap_db"]
+    print("\nequivalent floor - EVM floor: "
+          + "; ".join(f"at the {'cap MCS' if k == 'cap' else 'MCS above'} "
+                      + ("—" if v is None else f"{v[0]:+.2f} … {v[1]:+.2f} dB") for k, v in g.items()))
+    print("verdicts: " + "; ".join(f"{k}: {len(v)}" for k, v in s["verdicts"].items()))
+
+
+class Printer:
+    def __init__(self, quick: bool):
+        self.quick = quick
+
+    def __call__(self, section, value):
+        if section == "header":
+            print_header(value, self.quick)
+        elif section == "table":
+            print_table(value)
+        elif section == "rows":
+            print_rows(value)
+        sys.stdout.flush()
+
+
+def print_report(rep: dict, quick: bool = False) -> None:
+    """Print a finished report (``build``'s return value, or that dict read back from JSON)."""
+    out = Printer(quick)
+    out("header", rep["header"])
+    out("table", rep["rows"])
+    out("rows", rep["rows"])
+
+
+def main(argv=None) -> int:
+    print(ENGINE_BANNER)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--jobs", type=int, default=1)
+    ap.add_argument("--cache", type=Path, default=None, help="keep finished sweeps here (a stopped run resumes)")
+    ap.add_argument("--json", type=Path, default=None, help="also write the report here")
+    a = ap.parse_args(argv)
+    quick = a.quick or os.environ.get("MMW60_SMOKE") == "1"
+    t0 = time.time()
+    # the table's rows and the table's front end, named here (iron rule 1); quick: two rows
+    sch = capcheck.schemes()
+    labels = [s.label for s in sch if s.cfg.upclock_k == 4][:2] if quick else None
+    rep = capcheck.build(sch, capcheck.reference_config(), quick=quick, jobs=a.jobs, progress=Printer(quick),
+                         cache_dir=a.cache, labels=labels)
+    if a.json is not None:
+        a.json.write_text(json.dumps(rep, indent=1, sort_keys=True))
+    print(f"\n[{time.time() - t0:.0f}s]")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

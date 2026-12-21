@@ -1,0 +1,205 @@
+"""The decoder cap on the calibrated chains, checked by PER (``mmw60.capcheck``, example 17; ROADMAP A3)."""
+import copy
+import dataclasses as dc
+import json
+import math
+
+import numpy as np
+import pytest
+
+from mmw60 import capcheck, compare, guiutil, spec
+from mmw60.config import ChannelConfig, Mmw60Config, zero_if_60ghz
+from mmw60.frontend import Frontend60
+from mmw60.frontend.grid import decoder_cap
+from mmw60.sim import curves
+from mmw60.sim.link import LinkSim, per_sweep
+
+BW = 80e6
+
+
+# ---- the rule and its inverse -------------------------------------------------------------------
+def test_the_prediction_is_decoder_caps_own_required_snr():
+    # one rule, not two: what the check predicts is what the table's cap says it needs
+    for floor in (-25.0, -20.34, -19.86, -18.0):
+        d = decoder_cap(floor, "11be", BW)
+        assert capcheck.required_snr_db(d["threshold_db"], floor) == pytest.approx(d["required_snr_db"], abs=1e-12)
+
+
+def test_the_equivalent_floor_is_the_rule_read_backwards():
+    t = spec.per_threshold_db("11be", BW, 6)
+    for floor in (-30.0, -20.34, -17.5):
+        need = capcheck.required_snr_db(t, floor)
+        assert capcheck.equivalent_floor_db(t, need) == pytest.approx(floor, abs=1e-9)
+    # a crossing later than predicted is a worse floor, an earlier one a better floor
+    need = capcheck.required_snr_db(t, -20.34)
+    assert capcheck.equivalent_floor_db(t, need + 0.5) > -20.34 + 0.05
+    assert capcheck.equivalent_floor_db(t, need - 0.5) < -20.34 - 0.05
+
+
+def test_no_floor_explains_a_crossing_at_or_under_the_ideal_threshold():
+    t = spec.per_threshold_db("11be", BW, 6)
+    assert capcheck.equivalent_floor_db(t, t) is None
+    assert capcheck.equivalent_floor_db(t, t - 0.3) is None
+    assert capcheck.equivalent_floor_db(t, None) is None
+    # and a floor over the threshold has no SNR that reaches it
+    assert capcheck.required_snr_db(t, -t) is None and capcheck.required_snr_db(t, -t + 1.0) is None
+
+
+# ---- the rows are the table's -------------------------------------------------------------------
+def test_the_front_end_is_built_from_the_tables_reference_config():
+    assert capcheck.reference_config() == guiutil.reference_config()
+
+
+def test_the_rows_are_the_tables_11be_rows():
+    full = {s.label: s for s in compare.default_matrix() if s.status == "built"}
+    sch = capcheck.schemes()
+    assert len(sch) == 9
+    for s in sch:
+        assert full[s.label].cfg == s.cfg and s.cfg.phy.standard == "11be"
+    assert sorted({s.topology for s in sch}) == ["if_extender", "upclock_zero_if"]
+
+
+def _row(k: int = 4):
+    return next(s for s in capcheck.schemes() if s.topology == "upclock_zero_if" and s.cfg.upclock_k == k)
+
+
+@pytest.fixture(scope="module")
+def fe():
+    return Frontend60.from_config(capcheck.reference_config())
+
+
+def test_the_calibrated_link_reads_the_floor_the_table_reads(fe):
+    # the chain the PER runs on is the chain the floor was read on: same packets, bit for bit
+    s = _row(4)
+    row = compare.evaluate_scheme(s, fe)
+    sim = compare.calibrated_link(s.cfg, fe)
+    assert sim.cfg.channel.model == "flat"
+    rng = np.random.default_rng(sim.cfg.seed)
+    e = [sim.packet(None, rng).rx.evm_db for _ in range(compare.cal_td_packets())]
+    assert e == row.td_cal_packets_db
+    assert row.td_cal_source == "run_cal_at" and row.td_cal_evm_db == compare._mean_evm_db(e)
+    # and it is not the raw chain's reading
+    assert abs(row.td_cal_evm_db - row.td_evm_db) > 0.5
+
+
+def test_topology_a_needs_no_hand_off_and_a_behavioural_row_has_no_calibrated_chain(fe):
+    a = next(s for s in capcheck.schemes() if s.topology == "if_extender")
+    sim = compare.calibrated_link(a.cfg, fe)
+    assert sim.cfg.channel.model == "flat" and sim.frontend is fe
+    z = _row(4).cfg
+    behavioural = dc.replace(z, frontend=dc.replace(z.frontend, model="behavioural"))
+    assert compare.calibrated_link(behavioural, fe) is None
+
+
+# ---- the sweep on a ready link ------------------------------------------------------------------
+def _coded(k=4, mcs=6):
+    c = dc.replace(zero_if_60ghz(k=k, standard="11be", bandwidth_hz=BW), channel=ChannelConfig(model="flat"))
+    return dc.replace(c, phy=dc.replace(c.phy, mcs=mcs))
+
+
+def test_per_sweep_on_a_given_link_is_the_sweep_it_builds_itself():
+    cfg = _coded()
+    a = per_sweep(cfg, [18.0, 24.0], 6, 2)
+    b = per_sweep(cfg, [18.0, 24.0], 6, 2, sim=LinkSim(cfg))
+    assert a == b
+
+
+def test_a_curve_on_the_calibrated_chain_is_not_the_raw_curve_and_is_the_calibrated_links(fe):
+    s = _row(4)
+    cfg = dc.replace(s.cfg, phy=dc.replace(s.cfg.phy, mcs=6))
+    ref = capcheck.reference_config()
+    base = {"name": "x", "cfg": cfg.to_dict(), "snr_db": [19.0, 21.0], "max_packets": 12, "min_errors": 4,
+            "stop_below": 1e-3, "tags": {}, "target": 1e-2}
+    raw = curves._run(dict(base))
+    cal = curves._run(dict(base, calibrated_on=ref.to_dict()))
+    sim = compare.calibrated_link(cfg, fe)
+    assert cal["sweep"] == per_sweep(sim.cfg, [19.0, 21.0], 12, 4, sim=sim)
+    assert cal["sweep"] != raw["sweep"]
+    # the raw chain's floor (-18.5 dB) cannot carry MCS6 at 19 dB at all; the calibrated one starts to
+    assert raw["sweep"]["per"][0] == 1.0 and cal["sweep"]["per"][0] < 1.0
+
+
+def test_run_curves_hands_the_calibration_request_to_the_worker(monkeypatch):
+    seen = []
+    monkeypatch.setattr(curves, "_run", lambda d: seen.append(d) or {"name": d["name"], "snr_at_target": None})
+    cfg, ref = _coded(), capcheck.reference_config()
+    curves.run_curves([curves.CurveSpec("plain", cfg, [20.0], 1, 1),
+                       curves.CurveSpec("cal", cfg, [20.0], 1, 1, calibrated_on=ref)], log=lambda s: None)
+    assert "calibrated_on" not in seen[0]                       # other curves' cache keys stay what they were
+    assert Mmw60Config.from_dict(seen[1]["calibrated_on"]) == ref
+
+
+def test_every_sweep_of_the_check_asks_for_the_calibrated_chain(fe):
+    rows = [{"label": _row(4).label, "checks": [{"mcs": 6, "predicted_snr_db": 19.04, "threshold_db": 16.63},
+                                                {"mcs": 7, "predicted_snr_db": None, "threshold_db": 18.42}]}]
+    ref = capcheck.reference_config()
+    specs = capcheck.curve_specs(rows, capcheck.schemes(), ref)
+    assert [s.cfg.phy.mcs for s in specs] == [6, 7]
+    assert all(s.calibrated_on == ref for s in specs)
+    assert specs[0].snr_db == [round(19.04 + d, 2) for d in capcheck.GRID_DB]
+    assert specs[1].snr_db[0] == round(18.42 + 6.0 + capcheck.GRID_DB[0], 2)     # no prediction: T + 6 dB
+    assert all(s.refine_errors == capcheck.REFINE_ERRORS and s.max_packets == capcheck.PACKETS for s in specs)
+
+
+# ---- the verdict --------------------------------------------------------------------------------
+def _filled(measured, ci, floor=-20.34, cap=6):
+    t = spec.per_threshold_db("11be", BW, cap)
+    m = float(spec.value("assumed.decoder_cap_margin_db"))
+    row = {"label": "r", "standard": "11be", "base_bw_hz": BW, "floor_db": floor, "cap": cap, "cap_margin_rule_db": m,
+           "checks": [{"mcs": cap, "threshold_db": t, "predicted_snr_db": capcheck.required_snr_db(t, floor)}]}
+    sweep = {"snr_db": [1.0], "per": [0.0], "n_packets": [1], "n_errors": [0]}
+    res = {("r", cap): {"snr_at_target": measured, "sweep": sweep,
+                        "ci": {} if ci is None else {"lo_db": ci[0], "hi_db": ci[1], "errors_at_bracket": [50, 50]}}}
+    capcheck._fill(row, res)
+    return row
+
+
+def test_verdicts_follow_the_interval_of_the_equivalent_floor():
+    t = spec.per_threshold_db("11be", BW, 6)
+    line = -(t + float(spec.value("assumed.decoder_cap_margin_db")))        # the floor MCS6 needs
+    at = lambda floor: capcheck.required_snr_db(t, floor)                   # noqa: E731
+    holds = _filled(at(line - 0.5), [at(line - 0.7), at(line - 0.3)])
+    assert holds["verdict"] == "holds" and holds["cap_measured"] == 6 and holds["cap_measured_range"] == [6, 6]
+    assert holds["floor_eq_db"] == pytest.approx(line - 0.5) and holds["margin_measured_db"] == pytest.approx(0.5)
+    edge = _filled(at(line + 0.1), [at(line - 0.2), at(line + 0.4)])
+    assert edge["verdict"] == "on the line" and edge["cap_measured"] == 5 and edge["cap_measured_range"] == [5, 6]
+    out = _filled(at(line + 0.6), [at(line + 0.4), at(line + 0.8)])
+    assert out["verdict"] == "does not hold" and out["cap_measured"] == 5 and out["cap_measured_range"] == [5, 5]
+    assert out["checks"][0]["floor_gap_db"] == pytest.approx(line + 0.6 + 20.34)
+    # the interval of the floor is the interval of the crossing, end for end (a later crossing is a worse floor)
+    lo, hi = out["floor_eq_ci_db"]
+    assert lo < out["floor_eq_db"] < hi
+
+
+def test_a_sweep_that_never_crosses_gives_no_verdict_on_the_cap():
+    r = _filled(None, None)
+    assert r["verdict"] == "no crossing" and r["cap_measured"] is None and r["floor_eq_db"] is None
+    assert r["checks"][0]["delta_db"] is None
+
+
+def test_summary_counts_every_row_once():
+    t = spec.per_threshold_db("11be", BW, 6)
+    at = lambda floor: capcheck.required_snr_db(t, floor)                   # noqa: E731
+    a = _filled(at(-20.6), [at(-20.7), at(-20.5)])
+    b = _filled(None, None)
+    s = capcheck.summary({"rows": [a, b]})
+    assert s["verdicts"]["holds"] == ["r"] and s["verdicts"]["no crossing"] == ["r"]
+    assert s["floor_gap_db"]["cap"] == [pytest.approx(-0.26), pytest.approx(-0.26)]
+    assert s["floor_gap_db"]["above"] is None
+
+
+# ---- the whole thing, thin ----------------------------------------------------------------------
+@pytest.mark.slow
+def test_build_quick_runs_one_row_end_to_end_and_is_json_safe():
+    s = _row(4)
+    said = []
+    rep = capcheck.build(quick=True, labels=[s.label], progress=lambda sec, v: said.append(sec))
+    assert said[0] == "header" and said[1] == "table" and said[-1] == "rows" and said.count("curve") == 2
+    assert json.loads(json.dumps(rep)) == rep
+    (r,) = rep["rows"]
+    row = compare.evaluate_scheme(s, Frontend60.from_config(capcheck.reference_config()))
+    assert r["floor_db"] == row.td_cal_evm_db and r["cap"] == row.dec_mcs_cal_td_flat == 6
+    assert [c["mcs"] for c in r["checks"]] == [6, 7]
+    assert r["margin_db"] == pytest.approx(-r["floor_db"] - (16.63 + 3.0)) and 0 < r["margin_db"] < 1.5
+    assert math.isclose(r["checks"][0]["predicted_snr_db"], decoder_cap(r["floor_db"], "11be", BW)["required_snr_db"])
+    assert copy.deepcopy(rep["header"])["quick"] is True

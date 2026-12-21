@@ -493,6 +493,36 @@ def _mean_evm_db(packets_db) -> float:
     return float(10 * np.log10(np.mean(10 ** (e / 10))))
 
 
+def calibrated_run(cfg: Mmw60Config, fe: Frontend60):
+    """wifitrx's sequence on a zero-IF row's own chains as the table runs it: at the row's K and
+    base, the preset back-off, no DPD (``calcheck.run_cal_at``).  One place for the arguments, so
+    the calibrated reading (``calibrated_td``) and a link built on the same chains
+    (``calibrated_link``) cannot drift apart."""
+    from .calcheck import run_cal_at
+    return run_cal_at(fe, cfg.upclock_k, cfg.phy.bandwidth_hz, oversampling=cfg.phy.oversampling,
+                      standard=cfg.phy.standard, obo_db=fe.obo_db if fe.pa_enabled else None, with_dpd=False)
+
+
+def calibrated_link(cfg: Mmw60Config, fe: Frontend60):
+    """The row's link on its calibrated chains, flat channel — the link ``calibrated_td`` reads its
+    floor on, for whoever wants more than the EVM from it (the packet error rate:
+    ``capcheck``).  Zero-IF rows: fresh chains through ``calibrated_run``; topology A: the chip's
+    chains, calibrated as they are built.  None where the row has no calibrated chain (the
+    behavioural front end, or a sequence that did not leave chains)."""
+    import copy
+
+    from .sim.link import LinkSim
+    flat = dc.replace(cfg, channel=ChannelConfig(model="flat"))
+    if cfg.topology == "if_extender":
+        return LinkSim(flat, frontend=fe)
+    if cfg.frontend.model != "zero_if_chain":
+        return None
+    run = calibrated_run(cfg, fe)
+    if run.chains is None:
+        return None
+    return LinkSim(flat, frontend=fe, chains=copy.deepcopy(run.chains[:2]))
+
+
 def calibrated_td(row: Row, cfg: Mmw60Config, fe: Frontend60, coeffs, phy, plan_ok,
                   as_built_packets_db: list | None = None) -> None:
     """The row on its calibrated chain, read as the 802.11ay rows are: the time-domain EVM of the
@@ -507,7 +537,6 @@ def calibrated_td(row: Row, cfg: Mmw60Config, fe: Frontend60, coeffs, phy, plan_
     (``tools/diag_a3_readings_sign.py``, cairn/comparison-table.md section 2c)."""
     import copy
 
-    from .calcheck import run_cal_at
     from .sim.link import evm_at
     if cfg.topology == "if_extender":
         if as_built_packets_db is None:
@@ -515,8 +544,7 @@ def calibrated_td(row: Row, cfg: Mmw60Config, fe: Frontend60, coeffs, phy, plan_
         row.td_cal_packets_db = [float(v) for v in as_built_packets_db]
         row.td_cal_evm_db, row.td_cal_source = _mean_evm_db(as_built_packets_db), "chip_as_built"
     elif cfg.frontend.model == "zero_if_chain":
-        run = run_cal_at(fe, cfg.upclock_k, cfg.phy.bandwidth_hz, oversampling=cfg.phy.oversampling,
-                         standard=cfg.phy.standard, obo_db=fe.obo_db if fe.pa_enabled else None, with_dpd=False)
+        run = calibrated_run(cfg, fe)
         if run.chains is None:
             return
         flat = dc.replace(cfg, channel=ChannelConfig(model="flat"))

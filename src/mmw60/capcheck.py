@@ -1,0 +1,229 @@
+"""Does the decoder carry what the comparison table says it does, on the calibrated chains? (ROADMAP A3)
+
+Example 17's computation (``examples/17_decoder_cap_on_calibrated_chains.py``).
+The table's decoder cap on a calibrated chain (example 04 §4b, right of the
+bar; ``compare.evaluate_scheme``: ``dec_mcs_cal_td``) is a prediction from an
+EVM reading: the chain's floor, measured on a flat channel with no noise, is
+taken as one more noise term against the ideal-chain thresholds
+(``frontend.grid.decoder_cap``).  On these chains most of that floor is PA
+distortion, which is neither white across the tones nor the same from symbol
+to symbol, and the cap of every 802.11be row sits 0.3-0.9 dB over an MCS
+line.  Example 05 checks the same rule by packet error rate on the *raw*
+chain; nothing had run a coded packet on a calibrated one.
+
+So each row is run as the table reads it — the same schemes
+(``compare.default_matrix``), the same front-end instance, the same
+calibration (``compare.calibrated_link``: wifitrx's sequence on the row's own
+chains, topology A's chip as built), flat channel — and its packet error rate
+is swept at the cap MCS and at the one above.  The reading is turned back
+into the rule's own unit: the **equivalent floor**, the noise term that would
+put the PER crossing where it was measured,
+
+    floor_eq = 10·log10( 10^(−T/10) − 10^(−SNR_measured/10) )
+
+and the cap is asked again from that floor.  ``floor_eq − floor`` is what the
+EVM reading misses for the decoder.
+
+The sweep runs on a flat channel, so what it checks is the cap *without* the
+channel's tail beyond the guard interval (``dec_mcs_cal_td_flat``); the two
+rows where that tail moves the floor (1.28 and 2.56 GHz) are marked, and the
+tail stays what it was: an analytic term (ROADMAP A3).
+"""
+from __future__ import annotations
+
+import dataclasses as dc
+import math
+
+from . import compare, spec
+from .config import Mmw60Config, zero_if_60ghz
+from .frontend import Frontend60
+from .frontend.grid import MAX_MCS, decoder_cap
+from .sim.curves import CurveSpec, run_curves
+
+#: packet error rate the thresholds are read at (``data/spec/per_thresholds.yaml``)
+TARGET = 1e-2
+#: SNR points round the predicted crossing [dB]
+GRID_DB = (-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0)
+#: packets / packet errors a grid point stops at, then the two points bracketing the target run on
+PACKETS, ERRORS = 150, 10
+REFINE_ERRORS, REFINE_MAX_PACKETS = 100, 6000
+#: the standard whose rows are checked (the rows whose cap sits within a dB of a line)
+STANDARD = "11be"
+
+
+def reference_config() -> Mmw60Config:
+    """The config the table's shared front end is built from (example 04; the interface's
+    ``guiutil.reference_config`` at the preset carrier — a test holds the two together)."""
+    return zero_if_60ghz(k=8)
+
+
+def required_snr_db(threshold_db: float, floor_db: float) -> float | None:
+    """SNR at which a floor taken as noise leaves the ideal threshold: the rule of
+    ``frontend.grid.decoder_cap``.  None where the floor alone is over the threshold."""
+    lin = 10 ** (-threshold_db / 10) - 10 ** (floor_db / 10)
+    return None if lin <= 0 else float(-10 * math.log10(lin))
+
+
+def equivalent_floor_db(threshold_db: float, measured_snr_db: float | None) -> float | None:
+    """The rule read backwards: the floor that, as noise, puts the crossing at ``measured_snr_db``.
+    None where there is no crossing, or where it is at or under the ideal threshold (no floor at
+    all would explain it)."""
+    if measured_snr_db is None:
+        return None
+    lin = 10 ** (-threshold_db / 10) - 10 ** (-measured_snr_db / 10)
+    return None if lin <= 0 else float(10 * math.log10(lin))
+
+
+def schemes(standard: str = STANDARD) -> list:
+    """The table's own rows of one base standard, in the table's order."""
+    return [s for s in compare.default_matrix()
+            if s.status == "built" and s.waveform not in compare.AY_WAVEFORMS and s.cfg.phy.standard == standard]
+
+
+def _with_mcs(cfg: Mmw60Config, mcs: int) -> Mmw60Config:
+    return dc.replace(cfg, phy=dc.replace(cfg.phy, mcs=int(mcs)))
+
+
+def curve_specs(rows: list[dict], sch: list, fe_cfg: Mmw60Config, quick: bool = False) -> list[CurveSpec]:
+    """Two sweeps per row: the cap MCS and the one above, a 1 dB grid round each prediction."""
+    by_label = {s.label: s for s in sch}
+    out = []
+    for r in rows:
+        for c in r["checks"]:
+            centre = c["predicted_snr_db"] if c["predicted_snr_db"] is not None else c["threshold_db"] + 6.0
+            grid = [round(centre + d, 2) for d in (GRID_DB[1::3] if quick else GRID_DB)]
+            kw = {} if quick else {"refine_errors": REFINE_ERRORS, "refine_max_packets": REFINE_MAX_PACKETS}
+            out.append(CurveSpec(f"{r['label']} MCS{c['mcs']}", _with_mcs(by_label[r["label"]].cfg, c["mcs"]), grid,
+                                 6 if quick else PACKETS, 2 if quick else ERRORS,
+                                 tags={"label": r["label"], "mcs": c["mcs"]}, calibrated_on=fe_cfg, **kw))
+    return out
+
+
+def _check(standard: str, bandwidth_hz: float, mcs: int, floor_db: float) -> dict:
+    t = spec.per_threshold_db(standard, bandwidth_hz, mcs)
+    ci = spec.per_threshold_ci_db(standard, bandwidth_hz, mcs)
+    return {"mcs": int(mcs), "threshold_db": float(t),
+            "threshold_ci_db": None if ci is None else [float(v) for v in ci],
+            "predicted_snr_db": required_snr_db(t, floor_db)}
+
+
+def table_rows(sch: list, fe: Frontend60, progress=None) -> list[dict]:
+    """What the comparison table says of each row (``compare.build`` on the same instance): the
+    calibrated floor, the cap from it with and without the channel's tail, and the sweeps the check
+    will run.  Rows without a calibrated cap are left out."""
+    rep = compare.build(sch, fe, progress=progress)
+    m = float(spec.value("assumed.decoder_cap_margin_db"))
+    out = []
+    for r in rep["rows"]:
+        cap, floor = r["dec_mcs_cal_td_flat"], r["td_cal_evm_db"]
+        if cap is None or floor is None:
+            continue
+        std, bw = r["standard"], r["base_bw_hz"]
+        checks = [_check(std, bw, cap, floor)]
+        if cap + 1 <= MAX_MCS[std] and spec.per_threshold_db(std, bw, cap + 1) is not None:
+            checks.append(_check(std, bw, cap + 1, floor))
+        out.append({"label": r["label"], "topology": r["topology"], "k": int(r["k"]), "base_bw_hz": float(bw),
+                    "bw_eff_hz": float(r["bw_eff_hz"]), "standard": std, "source": r["td_cal_source"],
+                    "floor_db": float(floor), "floor_with_tail_db": float(r["dec_floor_cal_td_db"]),
+                    "cap": int(cap), "cap_with_tail": r["dec_mcs_cal_td"],
+                    "cap_with_tail_range": list(r["dec_mcs_cal_td_range"]),
+                    # how far the measured floor is over the cap's own line (positive = the cap holds)
+                    "margin_db": float(-floor - (checks[0]["threshold_db"] + m)), "cap_margin_rule_db": m,
+                    "checks": checks})
+    return out
+
+
+def _fill(row: dict, results: dict) -> None:
+    """The sweeps' readings into a row: the crossing, its interval, the equivalent floor of each,
+    and the cap asked again from the cap MCS's equivalent floor."""
+    for c in row["checks"]:
+        r = results[(row["label"], c["mcs"])]
+        ci = r.get("ci") or {}
+        c["measured_snr_db"] = r["snr_at_target"]
+        c["measured_ci_db"] = None if ci.get("lo_db") is None else [float(ci["lo_db"]), float(ci["hi_db"])]
+        c["errors_at_bracket"] = ci.get("errors_at_bracket")
+        c["delta_db"] = (None if c["measured_snr_db"] is None or c["predicted_snr_db"] is None
+                         else float(c["measured_snr_db"] - c["predicted_snr_db"]))
+        c["floor_eq_db"] = equivalent_floor_db(c["threshold_db"], c["measured_snr_db"])
+        c["floor_eq_ci_db"] = (None if c["measured_ci_db"] is None else
+                               [equivalent_floor_db(c["threshold_db"], v) for v in c["measured_ci_db"]])
+        c["floor_gap_db"] = None if c["floor_eq_db"] is None else float(c["floor_eq_db"] - row["floor_db"])
+        c["sweep"] = {k: r["sweep"][k] for k in ("snr_db", "per", "n_packets", "n_errors")}
+    cap = row["checks"][0]
+    row["floor_eq_db"], row["floor_eq_ci_db"] = cap["floor_eq_db"], cap["floor_eq_ci_db"]
+    row["cap_measured"] = row["cap_measured_range"] = row["margin_measured_db"] = None
+    row["verdict"] = "no crossing"
+    if cap["floor_eq_db"] is None:
+        return
+    std, bw, m = row["standard"], row["base_bw_hz"], row["cap_margin_rule_db"]
+    row["cap_measured"] = decoder_cap(cap["floor_eq_db"], std, bw)["mcs"]
+    row["margin_measured_db"] = float(-cap["floor_eq_db"] - (cap["threshold_db"] + m))
+    ends = [e for e in (cap["floor_eq_ci_db"] or []) if e is not None]
+    if len(ends) == 2:
+        # the interval's ends, the worse floor first: (low, high), as decoder_cap's own range is written
+        row["cap_measured_range"] = [decoder_cap(e, std, bw)["mcs"] for e in (max(ends), min(ends))]
+    lo, hi = (row["cap_measured_range"] or [row["cap_measured"]] * 2)
+    worst, best = (None if lo is None else lo), (None if hi is None else hi)
+    if worst is not None and worst >= row["cap"]:
+        row["verdict"] = "holds"
+    elif best is not None and best >= row["cap"]:
+        row["verdict"] = "on the line"
+    else:
+        row["verdict"] = "does not hold"
+
+
+def header(fe: Frontend60, fe_cfg: Mmw60Config, quick: bool) -> dict:
+    d = fe.describe()
+    return {"standard": STANDARD, "target_per": TARGET, "grid_db": list(GRID_DB), "packets": PACKETS, "errors": ERRORS,
+            "refine_errors": REFINE_ERRORS, "refine_max_packets": REFINE_MAX_PACKETS, "quick": bool(quick),
+            "cap_margin_db": float(spec.value("assumed.decoder_cap_margin_db")),
+            "floor_packets": compare.cal_td_packets(),
+            "frontend": {"pa": d["pa"], "obo_db": d["obo_db"], "obo_reference": d["obo_reference"],
+                         "pout_dbm": d["pout_dbm"], "lo_ipn_dbc": d["lo_ipn_dbc"]},
+            "frontend_from": {"topology": fe_cfg.topology, "k": int(fe_cfg.upclock_k),
+                              "carrier_hz": float(fe_cfg.carrier_hz)}}
+
+
+def build(sch: list | None = None, fe_cfg: Mmw60Config | None = None, quick: bool = False, jobs: int = 1,
+          progress=None, cache_dir=None, labels=None) -> dict:
+    """The report: ``{"header": ..., "rows": [...]}``, JSON-safe.  ``progress(section, value)`` is
+    called as each part is ready; ``labels`` picks rows by label; ``quick`` cuts every sweep to
+    three thin points (the numbers then mean nothing); ``cache_dir`` keeps finished sweeps
+    (``sim.curves.run_curves``)."""
+    say = progress if progress is not None else (lambda section, value: None)
+    fe_cfg = reference_config() if fe_cfg is None else fe_cfg
+    fe = Frontend60.from_config(fe_cfg)
+    sch = schemes() if sch is None else sch
+    if labels is not None:
+        sch = [s for s in sch if s.label in labels]
+    rep = {"header": header(fe, fe_cfg, quick), "rows": []}
+    say("header", rep["header"])
+    rows = table_rows(sch, fe)
+    say("table", rows)
+    specs = curve_specs(rows, sch, fe_cfg, quick)
+    res = run_curves(specs, TARGET, jobs, log=lambda line: say("curve", line), cache_dir=cache_dir)
+    got = {(r["tags"]["label"], r["tags"]["mcs"]): r for r in res}
+    for r in rows:
+        _fill(r, got)
+        rep["rows"].append(r)
+    say("rows", rep["rows"])
+    return rep
+
+
+def summary(rep: dict) -> dict:
+    """The report's bottom line: per verdict the labels, and the spread of ``floor_eq − floor`` at
+    the cap MCS and at the one above."""
+    out = {"holds": [], "on the line": [], "does not hold": [], "no crossing": []}
+    gaps = {"cap": [], "above": []}
+    for r in rep["rows"]:
+        out[r["verdict"]].append(r["label"])
+        for name, c in zip(("cap", "above"), r["checks"]):
+            if c.get("floor_gap_db") is not None:
+                gaps[name].append(c["floor_gap_db"])
+    return {"verdicts": out,
+            "floor_gap_db": {k: (None if not v else [float(min(v)), float(max(v))]) for k, v in gaps.items()}}
+
+
+__all__ = ["TARGET", "GRID_DB", "PACKETS", "ERRORS", "REFINE_ERRORS", "REFINE_MAX_PACKETS", "STANDARD",
+           "reference_config", "required_snr_db", "equivalent_floor_db", "schemes", "curve_specs", "table_rows",
+           "header", "build", "summary"]

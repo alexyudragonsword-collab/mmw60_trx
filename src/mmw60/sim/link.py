@@ -335,7 +335,7 @@ class LinkSim:
 def per_sweep(cfg: Mmw60Config, snr_db: list[float], max_packets: int = 400,
               min_errors: int = 20, stop_below: float = 1e-3, seed: int | None = None,
               progress=None, refine_errors: int = 0, refine_max_packets: int = 0,
-              target: float = 1e-2, packet=None) -> dict:
+              target: float = 1e-2, packet=None, sim=None) -> dict:
     """PER at each SNR (ascending).  Each point stops at ``min_errors`` packet
     errors or ``max_packets``; the sweep stops once a point's PER is below
     ``stop_below`` with zero errors (the curve is past the target).
@@ -350,8 +350,12 @@ def per_sweep(cfg: Mmw60Config, snr_db: list[float], max_packets: int = 400,
     ``packet(sim, snr_db, rng) -> (packet_error, evm_db)`` runs one packet
     of a link whose coding lives outside ``LinkSim`` (the 802.11ay SC
     payload, ``ay.coding.sweep_packet``); left out, the sweep runs
-    ``sim.packet``."""
-    sim = LinkSim(cfg)
+    ``sim.packet``.
+
+    ``sim``: a link built elsewhere for this ``cfg`` — the row on the chains
+    wifitrx's sequence calibrated (``compare.calibrated_link``) — in place of
+    ``LinkSim(cfg)``; the random stream is still seeded from ``cfg``."""
+    sim = LinkSim(cfg) if sim is None else sim
     if packet is None:
         if not sim.coded:
             raise ValueError("per_sweep needs the coded VHT 20 MHz base; use evm_at for other bases")
