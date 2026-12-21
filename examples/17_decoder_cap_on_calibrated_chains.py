@@ -78,7 +78,8 @@ def print_header(h: dict, quick: bool) -> None:
     print(f"the floor: mean EVM of {h['floor_packets']} packets on the calibrated chain, flat channel, no noise "
           f"({tag('assumed.cal_td_packets')})")
     print("the check: coded packets on that same chain; equivalent floor = "
-          "10 log10(10^(-T/10) - 10^(-SNR measured/10)), the noise term that would put the crossing where it was measured")
+          "10 log10(10^(-T/10) - 10^(-SNR measured/10)), the noise term that would put the crossing where it was "
+          "measured")
     if quick:
         print("sweeps: QUICK — three thin points each; the numbers below mean nothing")
     else:
