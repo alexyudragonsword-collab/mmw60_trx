@@ -187,6 +187,14 @@ def test_symbol_spread_reads_the_links_own_packets(fe):
     assert 0.4 < sp["worst_symbol_db"] - sp["evm_db"] < 1.2                  # measured 0.75 (40 packets)
     # the tail figure is a packet's worst symbol, taken over the packets: between their mean and the worst of all
     assert sp["worst_symbol_db"] < sp["worst_symbol_p99_db"] <= sp["symbol_max_db"]
+    # each symbol's error in two parts: what one rotation of the symbol takes out, and the rest.  They add up.
+    lin = lambda v: 10 ** (v / 10)                                            # noqa: E731
+    assert lin(sp["common_db"]) + lin(sp["rest_db"]) == pytest.approx(lin(sp["evm_db"]), rel=1e-9)
+    assert sp["rest_db"] < sp["evm_db"] and 0.0 < sp["worst_common_share"] < 1.0
+    # on this chain the pilots leave little behind: the common part is 15.8 dB under the error, 4 % of
+    # the packets' worst symbols (measured -36.05 against -20.23 dB, share 0.044; six packets)
+    assert -19.0 < sp["common_db"] - sp["evm_db"] < -12.5 and sp["worst_common_share"] < 0.12
+    assert sp["rest_worst_p99_db"] > sp["rest_db"] + 0.4                      # measured 1.18 dB
 
 
 def test_lo_off_changes_the_phase_noise_and_nothing_else():
@@ -248,6 +256,28 @@ def test_symbol_spread_of_white_noise_is_the_white_figure():
     sp = capcheck.symbol_spread(Noisy, 12)
     assert sp["evm_db"] == pytest.approx(-20.0, abs=0.25)
     assert sp["symbol_std_db"] == pytest.approx(sp["white_std_db"], rel=0.35)
+    # white noise has no common rotation of its own; what one rotation a symbol takes out here is what
+    # the receiver's two estimates leave.  Measured under the error (12 packets, 20 dB): pilot tracking
+    # on (the preset, 17 symbols combined) -20.1 dB; tracking off, the preamble's CFO estimate alone
+    # -15.0 dB; both off -31.8 dB, the least-squares rotation of noise itself: one real number of a
+    # symbol's 2 x 980, -32.9 dB
+    assert sp["common_db"] - sp["evm_db"] == pytest.approx(-20.1, abs=1.0)
+    assert sp["rest_db"] == pytest.approx(sp["evm_db"], abs=0.06) and sp["worst_common_share"] < 0.03
+    assert sp["rest_symbol_std_db"] == pytest.approx(sp["symbol_std_db"], rel=0.1)        # 0.125 against 0.132
+
+    def noisy(**rx):
+        on = LinkSim(dc.replace(ideal, rx=dc.replace(ideal.rx, **rx)))
+
+        class Link:
+            cfg, phy, transmit = on.cfg, on.phy, on.transmit
+
+            @staticmethod
+            def impair(x, rng, snr_db):
+                return on.impair(x, rng, 20.0)
+        got = capcheck.symbol_spread(Link, 12)
+        return got["common_db"] - got["evm_db"]
+    assert noisy(cpe_tracking=False) == pytest.approx(-15.0, abs=1.0)
+    assert noisy(cpe_tracking=False, cfo_estimation="off") == pytest.approx(-10 * math.log10(2 * 980), abs=1.5)
 
 
 # ---- the verdict --------------------------------------------------------------------------------
@@ -325,9 +355,14 @@ def test_summary_counts_every_row_once():
     assert s["floor_gap_db"]["above"] is None
     # rows without the symbol-by-symbol reading leave its lines empty
     assert s["tail_over_evm_db"] == {"lo_on": None, "lo_off": None} and s["floor_eq_minus_tail_db"] is None
-    a["spread"] = {"evm_db": -20.3, "worst_symbol_db": -19.6, "worst_symbol_p99_db": -18.5}
-    a["spread_lo_off"] = {"evm_db": -22.1, "worst_symbol_db": -21.5, "worst_symbol_p99_db": -20.6}
+    assert s["parts"] == {"rest_tail_db": {"lo_on": None, "lo_off": None}, "worst_common_share": None}
+    a["spread"] = {"evm_db": -20.3, "worst_symbol_db": -19.6, "worst_symbol_p99_db": -18.5, "rest_db": -21.0,
+                   "rest_worst_p99_db": -20.1, "worst_common_share": 0.4}
+    a["spread_lo_off"] = {"evm_db": -22.1, "worst_symbol_db": -21.5, "worst_symbol_p99_db": -20.6, "rest_db": -22.2,
+                          "rest_worst_p99_db": -21.9, "worst_common_share": 0.1}
     s = capcheck.summary({"rows": [a, b]})
+    assert s["parts"]["rest_tail_db"] == {"lo_on": [pytest.approx(0.9)] * 2, "lo_off": [pytest.approx(0.3)] * 2}
+    assert s["parts"]["worst_common_share"] == [0.4, 0.4]
     assert s["tail_over_evm_db"]["lo_on"] == [pytest.approx(1.8)] * 2
     assert s["tail_over_evm_db"]["lo_off"] == [pytest.approx(1.5)] * 2
     assert s["floor_eq_minus_tail_db"] == [pytest.approx(-20.6 + 18.5)] * 2
