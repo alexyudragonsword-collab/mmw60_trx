@@ -322,7 +322,7 @@ class Row:
     dec_cal_td_next_margin_db: float | None = None
     dec_rate_cal_td_mbps: float | None = None
     power_dec_cal_td: dict | None = None
-    #: that cap checked by PER (2026-12-22): where example 17 ran its sweeps on this very chain
+    #: that cap checked by PER (2026-12-22): where example 17 (11be) or 18 part A (11ac) swept this very chain
     #: (``per_checked_cap``), the cap its equivalent floor gives by the same rule, how far that floor
     #: clears the line of ``dec_mcs_cal_td_flat`` with the interval, and the verdict (holds / on the
     #: line / does not hold).  A mark beside the column: the cap, the rate and the pJ/bit above stay
@@ -387,19 +387,20 @@ def evm_budget_reconciliation(cfg: Mmw60Config, fe: Frontend60, a: dict, pa_evm_
             "ipn_dbc_10k_100m": pn["ipn_dbc"], "delta_vs_floor_db": rep["predicted_evm_db"] - a["floor_db"]}
 
 
-#: example 17's PER check of the calibrated chains' decoder cap, as accepted (``capcheck.accepted``)
+#: the PER check of the calibrated chains' decoder cap, as accepted (``capcheck.accepted``): example 17's
+#: 11be rows, then example 18 part A's 11ac rows
 PER_CHECK_KEY = "derived.decoder_cap_per_check"
-#: the entry keeps each floor as example 17 prints it, two decimals: a row reading within this of
+#: the entry keeps each floor as the examples print it, two decimals: a row reading within this of
 #: it is the chain the check ran on
 PER_CHECK_FLOOR_TOL_DB = 0.01
 
 
 def per_checked_cap(label: str, td_cal_evm_db: float | None, cap_flat: int | None,
                     dec_margin_db: float | None = None) -> dict | None:
-    """What example 17's PER sweeps say of a row's decoder cap over its calibrated chain
+    """What the PER sweeps of examples 17 and 18 (part A) say of a row's decoder cap over its calibrated chain
     (data/spec: derived.decoder_cap_per_check), or None where they do not speak for this chain.
 
-    The check is 85 minutes of sweeps on nine chains and is stored, not rerun; it applies to a row
+    The check is hours of sweeps on eighteen chains and is stored, not rerun; it applies to a row
     only while that row is still what was swept: the same label, the measured floor it started
     from (within ``PER_CHECK_FLOOR_TOL_DB``), the cap it asked about and the rule's margin.  A
     changed front end, back-off or margin moves one of them and the mark goes, rather than a PER

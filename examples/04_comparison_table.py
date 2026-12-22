@@ -249,7 +249,7 @@ def main(argv=None) -> int:
     print("  the ISI term's part in it (rows whose cap, or whose cap's range, it moves): " + ("; ".join(flat) or "none"))
     checked = [r for r in rep["rows"] if r["dec_cal_td_per_verdict"]]
     short = [r["label"] for r in checked if r["dec_cal_td_per_verdict"] == "does not hold"]
-    print("PER, line, verdict = that cap checked by packet error rate (example 17; data/spec: "
+    print("PER, line, verdict = that cap checked by packet error rate (examples 17 and 18 part A; data/spec: "
           f"{compare.PER_CHECK_KEY}), a mark beside the column: dec, Mb/s and pJ/bit left of it stay the EVM "
           "floor's reading.  The sweeps ran on the same calibrated chain, flat (no +ISI); PER = the cap their "
           "equivalent floor gives by the same rule, line = how far that floor clears the line of the cap without "

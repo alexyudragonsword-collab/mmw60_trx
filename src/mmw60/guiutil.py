@@ -525,7 +525,7 @@ BE_FIELDS = {
     "table.td+thresholds.be": ["dec_mcs_cal_td", "dec_mcs_cal_td_range", "dec_cal_td_next_margin_db",
                                "dec_rate_cal_td_mbps", "power_dec_cal_td", "dec_cap_cal_td_display",
                                "dec_mcs_cal_td_flat",
-                               # that cap checked by PER where example 17 swept this very chain
+                               # that cap checked by PER where example 17 or 18 swept this very chain
                                # (compare.per_checked_cap; stored, data/spec): a mark, not a reading
                                "dec_mcs_cal_td_per", "dec_cal_td_per_margin_db", "dec_cal_td_per_margin_ci_db",
                                "dec_cal_td_per_verdict"],
