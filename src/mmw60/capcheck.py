@@ -573,7 +573,8 @@ def build_ay(fe_cfg: Mmw60Config | None = None, quick: bool = False, jobs: int =
         floors = {int(k): float(v) for k, v in t["floor_cal_db" if chain == "calibrated" else "floor_raw_db"].items()}
         entries = {e.mcs: e for e in edmg.mcs_table(s.waveform)}
         row = {"label": s.label, "waveform": s.waveform, "cap": cap, "occupied_bw_hz": float(t["occupied_bw_hz"]),
-               "floors_db": floors, "cap_margin_rule_db": m, "checks": []}
+               # by constellation size; the keys as JSON keeps them, so a report read back is the report
+               "floors_db": {str(k): v for k, v in floors.items()}, "cap_margin_rule_db": m, "checks": []}
         rows.append(row)
         if cap is None:
             continue
