@@ -269,6 +269,9 @@ Firefox 与 WebKit 上同一套 17 条测试在 CI 里通过（PR #88，`d561c11
 - **框图的事实漏了拓扑 A 的升频**（用户指出）：第一遍“时钟 × K”只画在拓扑 B 上。现在 `upclock_scope` 明说两条拓扑各走到哪。
 - 页面上的数与数据逐个核对只证明“数在数据里”，不证明“放对了格”；位置要靠抽看。
 
+### 坑：两个脚本文件各声明一个同名 `const`，整页不画（contains: 页面空白、SyntaxError、同名声明、脚本顺序；2026-12-22）
+页面的脚本是几个普通 `<script>`，共用一个全局作用域。`core.js` 新加了 `signed`，`pages.js` 里早有一个同名的：后装入的那个文件整段不执行（`Identifier 'signed' has already been declared`），里面的函数一个都没有，表格页一片空白。浏览器测试表现为等表格超时，不指向原因；控制台只有那一行。往 `core.js` 加帮手之前先在 `www/` 里搜一遍名字。浏览器测试的 `_open` 收集页面错误，超时的时候先看它。
+
 ## 7. 手机外壳：`android/`（2026-11-20 第二轮）
 
 同一个页面的第三个宿主（`android/README.md` 是构建说明）：Chaquopy 把 CPython 3.10 装进 APK，一个不承载功能的 Activity 注入 `window.host`，
