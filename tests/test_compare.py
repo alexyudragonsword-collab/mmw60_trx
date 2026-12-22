@@ -192,7 +192,7 @@ def test_the_calibrated_reading_is_the_mean_of_its_packets_and_the_decoder_cap_s
         per = compare.per_checked_cap(lab, r["td_cal_evm_db"], r["dec_mcs_cal_td_flat"])
         assert per is not None and (per["mcs"], per["verdict"]) == (4, "holds") and per["over_line_db"] > 1.0
         assert (r["dec_mcs_cal_td_per"], r["dec_cal_td_per_margin_db"], r["dec_cal_td_per_margin_ci_db"],
-                r["dec_cal_td_per_verdict"]) == (4, per["over_line_db"], list(per["over_line_ci_db"]), "holds")
+                r["dec_cal_td_per_verdict"]) == (4, per["over_line_db"], per["over_line_ci_db"], "holds")
         rate = data_rate_bps(cfg.phy.standard, cfg.phy.bandwidth_hz, d["mcs"], cfg.upclocked().t_symbol_eff)
         assert r["dec_rate_cal_td_mbps"] == rate / 1e6 == r["power_dec_cal_td"]["bit_rate_bps"] / 1e6
         # not the lookup's: the two floors differ, so do the margins (measured -2.12 / -1.98 / -2.34 against

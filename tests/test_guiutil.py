@@ -780,7 +780,10 @@ def test_the_decoder_cap_over_the_measured_floor_is_the_time_domain_parts_and_le
     ana = g.table_report(labels=[B4], ay=False, time_domain=False)["rows"][0]
     gained = {k for k in full if full[k] != ana[k]}
     assert gained and set(group) - per <= gained
-    assert all(full[k] is None and ana[k] is None for k in per)          # an 11ac row: never swept, no mark
+    # the PER mark is the time-domain run's too: the analytic-only row has none, the full one carries
+    # example 18 part A's check of this chain (MCS4 holds)
+    assert all(ana[k] is None for k in per) and per <= gained
+    assert (full["dec_mcs_cal_td_per"], full["dec_cal_td_per_verdict"]) == (4, "holds")
     # dec_mcs & co. are the analytic part's by declaration; a full run takes the worse of the two floors for them
     assert gained <= set(g.TD_ROW_FIELDS) | set(g.BE_FIELDS["table.analytic+thresholds.be"]), gained
     assert full["dec_cap_cal_td_display"] == f"MCS{full['dec_mcs_cal_td']}" and ana["dec_cap_cal_td_display"] is None
