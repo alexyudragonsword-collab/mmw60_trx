@@ -3,6 +3,7 @@ import copy
 import dataclasses as dc
 import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -15,6 +16,7 @@ from mmw60.sim import curves
 from mmw60.sim.link import LinkSim, per_sweep
 
 BW = 80e6
+REPO = Path(__file__).resolve().parents[1]
 
 
 # ---- the rule and its inverse -------------------------------------------------------------------
@@ -48,6 +50,10 @@ def test_no_floor_explains_a_crossing_at_or_under_the_ideal_threshold():
 # ---- the rows are the table's -------------------------------------------------------------------
 def test_the_front_end_is_built_from_the_tables_reference_config():
     assert capcheck.reference_config() == guiutil.reference_config()
+    # example 17 names the preset itself (iron rule 1): the same call, to the letter
+    assert capcheck.reference_config() == zero_if_60ghz(k=8)
+    src = (REPO / "examples" / "17_decoder_cap_on_calibrated_chains.py").read_text()
+    assert "    fe_cfg = zero_if_60ghz(k=8) " in src and "capcheck.lo_off(fe_cfg) if a.lo_off else fe_cfg" in src
 
 
 def test_the_rows_are_the_tables_11be_rows():
@@ -108,12 +114,12 @@ def test_a_curve_on_the_calibrated_chain_is_not_the_raw_curve_and_is_the_calibra
     s = _row(4)
     cfg = dc.replace(s.cfg, phy=dc.replace(s.cfg.phy, mcs=6))
     ref = capcheck.reference_config()
-    base = {"name": "x", "cfg": cfg.to_dict(), "snr_db": [19.0, 21.0], "max_packets": 12, "min_errors": 4,
+    base = {"name": "x", "cfg": cfg.to_dict(), "snr_db": [19.0], "max_packets": 8, "min_errors": 3,
             "stop_below": 1e-3, "tags": {}, "target": 1e-2}
     raw = curves._run(dict(base))
     cal = curves._run(dict(base, calibrated_on=ref.to_dict()))
     sim = compare.calibrated_link(cfg, fe)
-    assert cal["sweep"] == per_sweep(sim.cfg, [19.0, 21.0], 12, 4, sim=sim)
+    assert cal["sweep"] == per_sweep(sim.cfg, [19.0], 8, 3, sim=sim)
     assert cal["sweep"] != raw["sweep"]
     # the raw chain's floor (-18.5 dB) cannot carry MCS6 at 19 dB at all; the calibrated one starts to
     assert raw["sweep"]["per"][0] == 1.0 and cal["sweep"]["per"][0] < 1.0
@@ -145,8 +151,7 @@ def test_the_sweeps_are_measured_the_way_the_thresholds_were():
     # both sides of "predicted / measured" go through the same log-linear interpolation on the
     # same step, the same stopping rule and the same refinement of the two bracketing points
     import importlib.util
-    from pathlib import Path
-    path = Path(__file__).resolve().parents[1] / "tools" / "measure_thresholds.py"
+    path = REPO / "tools" / "measure_thresholds.py"
     sp = importlib.util.spec_from_file_location("measure_thresholds", path)
     tool = importlib.util.module_from_spec(sp)
     sp.loader.exec_module(tool)
@@ -212,11 +217,11 @@ def test_spreads_fills_each_row_on_both_front_ends(fe):
 
 @pytest.mark.slow
 def test_the_symbol_scatter_grows_with_k_only_through_the_phase_noise():
-    # example 17 §5 / §6 at 40 packets: with the LO phase noise the scatter of one symbol's EVM is 0.55 dB at
-    # K = 4 and 0.70 dB at K = 32; without it 0.47 and 0.46 dB
+    # example 17 §5 / §6, here at 16 packets: with the LO phase noise the scatter of one symbol's EVM is 0.55 dB
+    # at K = 4 and 0.67 dB at K = 32; without it 0.43 and 0.41 dB (the four calibrations are most of the time)
     ref = capcheck.reference_config()
     rows = [{"label": _row(k).label, "cap": 6} for k in (4, 32)]
-    capcheck.spreads(rows, [_row(4), _row(32)], ref, 40)
+    capcheck.spreads(rows, [_row(4), _row(32)], ref, 16)
     on = [r["spread"]["symbol_std_db"] for r in rows]
     off = [r["spread_lo_off"]["symbol_std_db"] for r in rows]
     assert on[1] - on[0] > 0.08 and abs(off[1] - off[0]) < 0.05

@@ -56,6 +56,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "src"))
 
 from mmw60 import ENGINE_BANNER, __version__, capcheck, spec       # noqa: E402
+from mmw60.config import zero_if_60ghz                             # noqa: E402
 
 
 def tag(key):
@@ -241,7 +242,7 @@ def main(argv=None) -> int:
     labels = [s.label for s in sch if s.cfg.upclock_k == 4][:2] if quick else None
     if a.rows:
         labels = [s.label for s in sch if any(t in s.label for t in a.rows)]
-    fe_cfg = capcheck.reference_config()
+    fe_cfg = zero_if_60ghz(k=8)            # example 04's front end (capcheck.reference_config; a test holds them)
     rep = capcheck.build(sch, capcheck.lo_off(fe_cfg) if a.lo_off else fe_cfg, quick=quick, jobs=a.jobs,
                          progress=Printer(quick), cache_dir=a.cache, labels=labels)
     if a.json is not None:
