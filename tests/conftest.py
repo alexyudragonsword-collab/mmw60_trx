@@ -10,54 +10,100 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(REPO / "tools"))
 
-# ---- which tests run a decoder kernel (ROADMAP C13, 2026-12-22) ---------------------------------
+# pyproject's ``filterwarnings`` names a class of this package, so pytest imports the package while it
+# reads its settings — before the two lines above.  In a second checkout (a worktree, a snapshot) that
+# is the *installed* checkout's source, and the whole run then tests the other tree without a word
+# (2026-12-22: a run meant for a scratch worktree read /home/user/mmw60_trx/src).  Say so instead.
+_loaded = sys.modules.get("mmw60")
+if _loaded is not None and Path(_loaded.__file__).resolve().parent.parent != REPO / "src":
+    raise RuntimeError(f"these tests are {REPO}'s, but the package was already imported from "
+                       f"{Path(_loaded.__file__).resolve().parent}: run with PYTHONPATH={REPO / 'src'}")
+
+# ---- which tests depend on a decoder kernel (ROADMAP C13, 2026-12-22) ---------------------------
 # MMW60_NO_JIT changes two things in the whole library: the BCC Viterbi kernel (phy/bcc.py) and the
-# LDPC min-sum kernel (phy/ldpc.py).  A test that runs neither is the same test with the JIT on or
-# off, and the CI job with the JIT off need not run it a third time: ``--decoding-only`` leaves out
-# the files listed in ``KERNEL_FREE``.
+# LDPC min-sum kernel (phy/ldpc.py).  A test that reaches neither is the same test with the JIT on
+# or off, and the CI job with the JIT off need not run it a third time: ``--decoding-only`` leaves
+# out the tests listed in ``tests/kernel_free.txt``.
 #
-# The list is held by measurement, not by trust: every decoder call of the session is counted
-# (in this process and in forked workers), and a test of a listed file that makes one fails — in
-# every job, JIT on or off.  A listed file may not start another interpreter either, where the
-# count cannot follow (``tests/test_ci_split.py``).  To see where the time goes, or to list a new
-# file: ``pytest --decoding-report FILE`` writes one line per test (duration, decoder calls).
-KERNEL_FREE: tuple[str, ...] = ()
+# The list is held by measurement, not by trust.  Every decoder call of the session is counted (in
+# this process and in forked workers), and so is every other interpreter a test starts, where the
+# count cannot follow.  A listed test that decodes, starts a process, or uses a fixture that did
+# either, fails — in every job, JIT on or off.  A test that is not listed simply runs everywhere.
+# ``pytest --decoding-report FILE`` writes one line per test (seconds, decoder calls, processes,
+# the fixtures that did either); ``tools/ci_split.py`` turns such reports into the list.
+KERNEL_FREE_FILE = REPO / "tests" / "kernel_free.txt"
 
-_COUNTER = {"fd": None, "path": None}
-_REPORT = []
+
+class _Counter:
+    """A count that forked workers add to as well: one byte appended per event (O_APPEND)."""
+
+    def __init__(self, name: str):
+        fd, self.path = tempfile.mkstemp(prefix=f"mmw60-{name}-")
+        os.close(fd)
+        self.fd = os.open(self.path, os.O_WRONLY | os.O_APPEND)
+
+    def hit(self) -> None:
+        os.write(self.fd, b"x")
+
+    def read(self) -> int:
+        return os.path.getsize(self.path)
+
+    def close(self) -> None:
+        os.close(self.fd)
+        os.unlink(self.path)
+
+
+_COUNT: dict[str, _Counter] = {}
+_FIXTURES: dict[tuple, set] = {}        # (name, where it is defined) -> {"decodes", "starts a process"}
+_REPORT: list[dict] = []
 _SECONDS: dict[str, float] = {}
+_LISTED: set[str] = set()
 
 
-def _calls() -> int:
-    return os.path.getsize(_COUNTER["path"]) if _COUNTER["path"] else 0
-
-
-def _count(fn):
+def _counted(fn, what: str):
     def counted(*a, **kw):
-        os.write(_COUNTER["fd"], b"x")          # O_APPEND: forked workers write to the same file
+        _COUNT[what].hit()
         return fn(*a, **kw)
     counted.__wrapped__ = fn
     return counted
 
 
+def _now() -> tuple[int, int]:
+    return _COUNT["decoder"].read(), _COUNT["process"].read()
+
+
+def kernel_free(path: Path) -> set[str]:
+    """The listed node ids of ``path`` (one a line; ``#`` starts a comment)."""
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    return {ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")}
+
+
 def pytest_addoption(parser):
     parser.addoption("--decoding-only", action="store_true",
-                     help="leave out the test files that run no decoder kernel (conftest.KERNEL_FREE)")
+                     help="leave out the tests that depend on no decoder kernel (tests/kernel_free.txt)")
     parser.addoption("--decoding-report", default=None,
-                     help="write one JSON line per test: its duration and its decoder calls")
+                     help="write one JSON line per test: seconds, decoder calls, processes started")
+    parser.addoption("--kernel-free-file", default=str(KERNEL_FREE_FILE),
+                     help="the list --decoding-only and its guard read (tests/test_ci_split.py passes its own)")
 
 
 def pytest_configure(config):
+    import multiprocessing.util
+    import subprocess
+
     from mmw60.phy import bcc, ldpc
-    fd, path = tempfile.mkstemp(prefix="mmw60-decoder-calls-")
-    os.close(fd)
-    _COUNTER.update(fd=os.open(path, os.O_WRONLY | os.O_APPEND), path=path)
+    _COUNT.update(decoder=_Counter("decoder-calls"), process=_Counter("processes"))
+    _LISTED.clear()
+    _LISTED.update(kernel_free(Path(config.getoption("--kernel-free-file"))))
     # the kernels themselves, looked up at call time by their only callers: a caller that imported
     # ``viterbi_decode`` by name is counted as well
-    bcc._viterbi_numpy = _count(bcc._viterbi_numpy)
+    bcc._viterbi_numpy = _counted(bcc._viterbi_numpy, "decoder")
     if bcc._viterbi_numba is not None:
-        bcc._viterbi_numba = _count(bcc._viterbi_numba)
-    ldpc.LdpcCode.decode = _count(ldpc.LdpcCode.decode)
+        bcc._viterbi_numba = _counted(bcc._viterbi_numba, "decoder")
+    ldpc.LdpcCode.decode = _counted(ldpc.LdpcCode.decode, "decoder")
+    # another interpreter: subprocess, and multiprocessing's spawn (a fork keeps the counters)
+    subprocess.Popen.__init__ = _counted(subprocess.Popen.__init__, "process")
+    multiprocessing.util.spawnv_passfds = _counted(multiprocessing.util.spawnv_passfds, "process")
 
 
 def pytest_unconfigure(config):
@@ -67,19 +113,18 @@ def pytest_unconfigure(config):
         # the call and the tear-down
         rows = [dict(r, seconds=round(_SECONDS.get(r["test"], 0.0), 3)) for r in _REPORT]
         Path(report).write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-    if _COUNTER["path"]:
-        os.close(_COUNTER["fd"])
-        os.unlink(_COUNTER["path"])
-        _COUNTER.update(fd=None, path=None)
+    for c in _COUNT.values():
+        c.close()
+    _COUNT.clear()
 
 
 def pytest_collection_modifyitems(config, items):
     if not config.getoption("--decoding-only"):
         return
-    drop = [it for it in items if Path(str(it.fspath)).name in KERNEL_FREE]
+    drop = [it for it in items if it.nodeid in _LISTED]
     if drop:
         config.hook.pytest_deselected(items=drop)
-        items[:] = [it for it in items if Path(str(it.fspath)).name not in KERNEL_FREE]
+        items[:] = [it for it in items if it.nodeid not in _LISTED]
 
 
 def pytest_runtest_logreport(report):
@@ -87,29 +132,35 @@ def pytest_runtest_logreport(report):
 
 
 @pytest.hookimpl(hookwrapper=True)
-def pytest_runtest_protocol(item, nextitem):
-    # set-up included: a module's fixture that decodes is a decoder call of the test that asked for it
-    before = _calls()
+def pytest_fixture_setup(fixturedef, request):
+    before = _now()
     yield
-    _REPORT.append({"file": Path(str(item.fspath)).name, "test": item.nodeid, "decoder_calls": _calls() - before})
-
-
-_SEEN = {"calls": 0}
-
-
-@pytest.fixture(autouse=True, scope="module")
-def _decoder_calls_module_start():
-    # before the module's own fixtures: what they decode is charged to the module's first test
-    _SEEN["calls"] = _calls()
-    yield
+    after = _now()
+    did = {name for name, a, b in zip(("decodes", "starts a process"), before, after) if b > a}
+    if did:
+        _FIXTURES.setdefault((fixturedef.argname, fixturedef.baseid), set()).update(did)
 
 
 @pytest.fixture(autouse=True)
-def _decoder_calls(request):
+def _kernel_dependence(request):
+    # an autouse fixture is set up before the test's other fixtures of its scope: from here to the
+    # tear-down is the test's own; fixtures of a wider scope are looked up by what their set-up did
+    before = _now()
     yield
-    made, _SEEN["calls"] = _calls() - _SEEN["calls"], _calls()
-    name = Path(str(request.node.fspath)).name
-    if made and name in KERNEL_FREE:
-        pytest.fail(f"{request.node.nodeid} ran a decoder kernel {made} time(s), its fixtures included, but "
-                    f"{name} is listed in tests/conftest.py::KERNEL_FREE, which the job with the JIT off "
-                    "leaves out: take the file off the list")
+    after = _now()
+    why = {}
+    if after[0] > before[0]:
+        why["decoder calls"] = after[0] - before[0]
+    if after[1] > before[1]:
+        why["processes started"] = after[1] - before[1]
+    defs = request.node._fixtureinfo.name2fixturedefs
+    used = {name: sorted(_FIXTURES[(d[-1].argname, d[-1].baseid)]) for name, d in defs.items()
+            if d and (d[-1].argname, d[-1].baseid) in _FIXTURES and name != "_kernel_dependence"}
+    _REPORT.append({"file": Path(str(request.node.fspath)).name, "test": request.node.nodeid,
+                    "decoder_calls": why.get("decoder calls", 0), "processes": why.get("processes started", 0),
+                    "fixtures": used})
+    if (why or used) and request.node.nodeid in _LISTED:
+        told = ", ".join([f"{v} {k}" for k, v in why.items()]
+                         + [f"fixture {n} {' and '.join(d)}" for n, d in used.items()])
+        pytest.fail(f"{request.node.nodeid} is listed in tests/kernel_free.txt, which the job with the JIT off "
+                    f"leaves out, but it is not independent of the decoder kernels: {told}.  Take it off the list.")
