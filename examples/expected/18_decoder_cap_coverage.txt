@@ -1,0 +1,516 @@
+engine: upclocked wifitrx time-domain baseband (linearised PA / PN models, no cycle-accurate PLL) -- spur / IM conclusions not endorsed
+mmw60 0.3.0; full; the comparison table's rows on the table's front end (built from the upclock_zero_if K = 8 preset at 60.48 GHz, as example 04 builds it)
+
+######## part A: the 11ac rows, calibrated chains, flat channel ########
+mmw60 0.3.0; full; the comparison table's 11ac rows on the table's front end (built from the upclock_zero_if K = 8 preset at 60.48 GHz, as example 04 builds it)
+[spec] = read in the original, quoted in data/spec; [survey, unverified] = read from a search snippet only; [assumed] = this library's choice; [derived] = computed from entries
+
+== A1. what is checked ==
+front end (one instance for every row): PA rapp_11ad, back-off 7.5 dB from psat, Pout 7.1 dBm; LO IPN -31.1 dBc
+the rule (frontend/grid.py::decoder_cap): the highest MCS whose ideal-chain threshold T (data/spec/per_thresholds.yaml, PER 0.01) the floor clears by 3 dB (assumed.decoder_cap_margin_db [assumed]); the SNR it then needs is -10 log10(10^(-T/10) - 10^(floor/10))
+the floor: mean EVM of 12 packets on the calibrated chain, flat channel, no noise (assumed.cal_td_packets [assumed])
+the check: coded packets on that same chain; equivalent floor = 10 log10(10^(-T/10) - 10^(-SNR measured/10)), the noise term that would put the crossing where it was measured
+sweeps: 0.5 dB grid from -1.5 to +6 dB round the prediction (a sweep stops at the first point past the target), 200 packets or 15 errors a point; the two points bracketing PER 0.01 run on to 60 errors or 3000 packets; intervals are 95 % bootstrap — the threshold table's own method (tools/measure_thresholds.py)
+SNR = per active subcarrier Es/N0; channel flat (the channel's tail beyond the guard interval is not in the sweep)
+
+== A2. what the table says (example 04 §4b, right of the bar) ==
+row                                                chains           floor   cap over its line   with the channel's tail
+be 11ac 20M IF extender @60.48 GHz                 chip_as_built   -19.95  MCS4      +2.62 dB   same
+be_upclocked 11ac 20M K=4 IF extender @60.48 GHz   chip_as_built   -20.03  MCS4      +2.70 dB   same
+be_upclocked 11ac 20M K=8 IF extender @60.48 GHz   chip_as_built   -20.40  MCS4      +3.07 dB   same
+be_upclocked 11ac 20M K=16 IF extender @60.48 GHz  chip_as_built   -20.67  MCS4      +3.34 dB   floor -20.63, cap MCS4
+be 11ac 20M K=1 @6 GHz (WiFi 7 chain)              run_cal_at      -19.85  MCS4      +2.52 dB   same
+be_upclocked 11ac 20M K=4 @60.48 GHz               run_cal_at      -19.81  MCS4      +2.48 dB   same
+be_upclocked 11ac 20M K=8 @60.48 GHz               run_cal_at      -20.15  MCS4      +2.82 dB   same
+be_upclocked 11ac 20M K=16 @60.48 GHz              run_cal_at      -20.46  MCS4      +3.13 dB   floor -20.43, cap MCS4
+be_upclocked 11ac 20M K=32 @60.48 GHz              run_cal_at      -20.74  MCS4      +3.41 dB   floor -19.59, cap MCS4
+chains: run_cal_at = wifitrx's sequence on the row's own chains; chip_as_built = topology A's chip, calibrated as it is built.  'over its line' = how far the floor is under T + margin of the cap MCS.
+
+== A3. the packet error rate on the calibrated chains ==
+row                                                 MCS      T predicted  measured interval         meas-pred eq. floor interval           eq-EVM floor
+be 11ac 20M IF extender @60.48 GHz                    4  14.33     15.72     15.91 [15.81, 16.04]       +0.19    -19.49 [-19.73, -19.20]          +0.47
+be 11ac 20M IF extender @60.48 GHz                    5  18.93     25.72     never [28.21, 31.22]           —         — [-19.48, -19.19]              —
+be_upclocked 11ac 20M K=4 IF extender @60.48 GHz      4  14.33     15.69     16.08 [15.92, 16.27]       +0.39    -19.13 [-19.46, -18.76]          +0.90
+be_upclocked 11ac 20M K=4 IF extender @60.48 GHz      5  18.93     25.42     never [28.23, 30.91]           —         — [-19.47, -19.21]              —
+be_upclocked 11ac 20M K=8 IF extender @60.48 GHz      4  14.33     15.56     16.08 [15.92, 16.24]       +0.52    -19.13 [-19.45, -18.81]          +1.28
+be_upclocked 11ac 20M K=8 IF extender @60.48 GHz      5  18.93     24.35     never [27.73, 30.35]           —         — [-19.54, -19.26]              —
+be_upclocked 11ac 20M K=16 IF extender @60.48 GHz     4  14.33     15.48     16.19 [15.95, 16.41]       +0.71    -18.91 [-19.41, -18.52]          +1.76
+be_upclocked 11ac 20M K=16 IF extender @60.48 GHz     5  18.93     23.75     never [26.65, 29.74]           —         — [-19.73, -19.31]              —
+be 11ac 20M K=1 @6 GHz (WiFi 7 chain)                 4  14.33     15.76     16.01 [15.13, 16.20]       +0.25    -19.27 [-22.09, -18.89]          +0.58
+be 11ac 20M K=1 @6 GHz (WiFi 7 chain)                 5  18.93     26.13     30.41 [24.96, 31.76]       +4.28    -19.25 [-20.17, -19.16]          +0.60
+be_upclocked 11ac 20M K=4 @60.48 GHz                  4  14.33     15.78     16.25 [16.06, 16.43]       +0.48    -18.79 [-19.16, -18.50]          +1.02
+be_upclocked 11ac 20M K=4 @60.48 GHz                  5  18.93     26.31     never [27.24, 31.28]           —         — [-19.62, -19.19]              —
+be_upclocked 11ac 20M K=8 @60.48 GHz                  4  14.33     15.65     16.08 [15.62, 16.37]       +0.43    -19.12 [-20.22, -18.59]          +1.03
+be_upclocked 11ac 20M K=8 @60.48 GHz                  5  18.93     25.05     never [25.44, 30.03]           —         — [-20.03, -19.28]              —
+be_upclocked 11ac 20M K=16 @60.48 GHz                 4  14.33     15.54     16.20 [16.05, 16.35]       +0.66    -18.88 [-19.19, -18.63]          +1.58
+be_upclocked 11ac 20M K=16 @60.48 GHz                 5  18.93     24.20     never [26.96, 30.15]           —         — [-19.67, -19.27]              —
+be_upclocked 11ac 20M K=32 @60.48 GHz                 4  14.33     15.46     16.16 [16.01, 16.32]       +0.70    -18.97 [-19.26, -18.68]          +1.76
+be_upclocked 11ac 20M K=32 @60.48 GHz                 5  18.93     23.61     28.61 [25.08, 29.56]       +5.00    -19.42 [-20.14, -19.32]          +1.31
+predicted 'never' = the floor alone is over that MCS's threshold; measured 'never' = no crossing between the points the sweep ran: it ends at the grid's last point, or at the first point with no error in the coarse pass — and the refinement can then lift that point back over the target (the interval beside it is still the bootstrap's).  eq-EVM floor > 0: the decoder sees more than the EVM reading says.
+
+points (SNR:errors/packets):
+  be 11ac 20M IF extender @60.48 GHz MCS4: 14.22:15/79 14.72:15/100 15.22:60/1782 15.72:48/3000 16.22:14/3000 16.72:0/200
+  be 11ac 20M IF extender @60.48 GHz MCS5: 24.22:14/200 24.72:15/123 25.22:11/200 25.72:14/200 26.22:8/200 26.72:9/200 27.22:13/200 27.72:14/200 28.22:7/200 28.72:60/1695 29.22:60/2328 29.72:6/200 30.22:11/200 30.72:7/200 31.22:4/200 31.72:9/200
+  be_upclocked 11ac 20M K=4 IF extender @60.48 GHz MCS4: 14.19:15/59 14.69:15/154 15.19:9/200 15.69:56/3000 16.19:25/3000 16.69:11/3000
+  be_upclocked 11ac 20M K=4 IF extender @60.48 GHz MCS5: 23.92:15/181 24.42:15/152 24.92:12/200 25.42:10/200 25.92:15/185 26.42:12/200 26.92:10/200 27.42:13/200 27.92:8/200 28.42:4/200 28.92:4/200 29.42:4/200 29.92:8/200 30.42:9/200 30.92:3/200 31.42:15/200
+  be_upclocked 11ac 20M K=8 IF extender @60.48 GHz MCS4: 14.06:15/47 14.56:15/91 15.06:15/162 15.56:60/2380 16.06:31/3000 16.56:13/3000 17.06:1/200 17.56:1/200 18.06:0/200
+  be_upclocked 11ac 20M K=8 IF extender @60.48 GHz MCS5: 22.85:15/115 23.35:15/97 23.85:15/156 24.35:13/200 24.85:13/200 25.35:10/200 25.85:11/200 26.35:12/200 26.85:15/195 27.35:9/200 27.85:6/200 28.35:6/200 28.85:12/200 29.35:6/200 29.85:9/200 30.35:5/200
+  be_upclocked 11ac 20M K=16 IF extender @60.48 GHz MCS4: 13.98:15/44 14.48:15/83 14.98:60/741 15.48:60/1971 15.98:39/3000 16.48:21/3000
+  be_upclocked 11ac 20M K=16 IF extender @60.48 GHz MCS5: 22.25:15/105 22.75:15/92 23.25:15/105 23.75:13/200 24.25:14/200 24.75:14/200 25.25:14/200 25.75:10/200 26.25:12/200 26.75:5/200 27.25:60/1741 27.75:60/2427 28.25:7/200 28.75:8/200 29.25:7/200 29.75:3/200
+  be 11ac 20M K=1 @6 GHz (WiFi 7 chain) MCS4: 14.26:15/76 14.76:15/141 15.26:3/200 15.76:41/3000 16.26:22/3000
+  be 11ac 20M K=1 @6 GHz (WiFi 7 chain) MCS5: 24.63:13/200 25.13:3/200 25.63:10/200 26.13:6/200 26.63:7/200 27.13:8/200 27.63:6/200 28.13:60/2073 28.63:60/2577 29.13:59/3000 29.63:7/200 30.13:5/200 30.63:1/200 31.13:3/200 31.63:3/200 32.13:3/200
+  be_upclocked 11ac 20M K=4 @60.48 GHz MCS4: 14.28:15/76 14.78:15/176 15.28:60/1213 15.78:56/3000 16.28:29/3000 16.78:12/3000
+  be_upclocked 11ac 20M K=4 @60.48 GHz MCS5: 24.81:13/200 25.31:13/200 25.81:15/183 26.31:10/200 26.81:14/200 27.31:5/200 27.81:8/200 28.31:8/200 28.81:60/1551 29.31:60/1761 29.81:7/200 30.31:8/200 30.81:3/200 31.31:4/200 31.81:60/2337 32.31:60/2916
+  be_upclocked 11ac 20M K=8 @60.48 GHz MCS4: 14.15:15/59 14.65:15/111 15.15:12/200 15.65:5/200 16.15:26/3000 16.65:20/3000 17.15:8/3000
+  be_upclocked 11ac 20M K=8 @60.48 GHz MCS5: 23.55:15/161 24.05:15/166 24.55:15/164 25.05:15/140 25.55:4/200 26.05:10/200 26.55:8/200 27.05:5/200 27.55:5/200 28.05:5/200 28.55:3/200 29.05:8/200 29.55:6/200 30.05:3/200 30.55:60/2149 31.05:60/2471
+  be_upclocked 11ac 20M K=16 @60.48 GHz MCS4: 14.04:15/42 14.54:15/80 15.04:13/200 15.54:60/2164 16.04:42/3000 16.54:15/3000
+  be_upclocked 11ac 20M K=16 @60.48 GHz MCS5: 22.7:15/189 23.2:15/196 23.7:15/184 24.2:13/200 24.7:13/200 25.2:7/200 25.7:10/200 26.2:6/200 26.7:10/200 27.2:3/200 27.7:4/200 28.2:4/200 28.7:3/200 29.2:4/200 29.7:3/200 30.2:3/200
+  be_upclocked 11ac 20M K=32 @60.48 GHz MCS4: 13.96:15/49 14.46:15/111 14.96:12/200 15.46:6/200 15.96:45/3000 16.46:16/3000 16.96:2/200 17.46:0/200
+  be_upclocked 11ac 20M K=32 @60.48 GHz MCS5: 22.11:15/69 22.61:15/194 23.11:15/152 23.61:15/194 24.11:15/193 24.61:7/200 25.11:5/200 25.61:10/200 26.11:8/200 26.61:60/2222 27.11:60/2276 27.61:60/2917 28.11:60/2432 28.61:2/200 29.11:4/200 29.61:1/200
+
+== A4. the cap asked again from the equivalent floor of the cap MCS ==
+row                                                cap (table) eq. floor  cap (PER) over its line interval         verdict
+be 11ac 20M IF extender @60.48 GHz                        MCS4    -19.49       MCS4      +2.16 dB [+1.67, +2.79]   holds
+be_upclocked 11ac 20M K=4 IF extender @60.48 GHz          MCS4    -19.13       MCS4      +1.80 dB [+1.26, +2.49]   holds
+be_upclocked 11ac 20M K=8 IF extender @60.48 GHz          MCS4    -19.13       MCS4      +1.80 dB [+1.31, +2.48]   holds
+be_upclocked 11ac 20M K=16 IF extender @60.48 GHz         MCS4    -18.91       MCS4      +1.58 dB [+1.03, +2.43]   holds
+be 11ac 20M K=1 @6 GHz (WiFi 7 chain)                     MCS4    -19.27     MCS4-5      +1.94 dB [+1.38, +5.59]   holds
+be_upclocked 11ac 20M K=4 @60.48 GHz                      MCS4    -18.79       MCS4      +1.46 dB [+1.01, +2.15]   holds
+be_upclocked 11ac 20M K=8 @60.48 GHz                      MCS4    -19.12       MCS4      +1.79 dB [+1.10, +3.35]   holds
+be_upclocked 11ac 20M K=16 @60.48 GHz                     MCS4    -18.88       MCS4      +1.55 dB [+1.13, +2.18]   holds
+be_upclocked 11ac 20M K=32 @60.48 GHz                     MCS4    -18.97       MCS4      +1.64 dB [+1.18, +2.27]   holds
+over its line = how far the equivalent floor clears T + margin of the table's cap; its interval takes the measured crossing's interval and the threshold's own (data/spec/per_thresholds.yaml, ci_db) corner to corner.  holds = the whole interval clears the line; on the line = it straddles the line; does not hold = none of it clears.  cap (PER) carries the crossing's interval only.
+
+== A5. the same chains' error, OFDM symbol by OFDM symbol (no noise, at the cap MCS) ==
+row                                                symbols  tones     EVM symbol std if white worst symbol  at 1 % eq. floor  eq-EVM  eq-1 %
+be 11ac 20M IF extender @60.48 GHz                     211     52  -19.73    1.31 dB  0.60 dB       -15.77  -13.88    -19.49   +0.24   -5.61
+be_upclocked 11ac 20M K=4 IF extender @60.48 GHz       211     52  -19.86    1.43 dB  0.60 dB       -15.74  -13.49    -19.13   +0.74   -5.63
+be_upclocked 11ac 20M K=8 IF extender @60.48 GHz       211     52  -20.16    1.49 dB  0.60 dB       -15.78  -13.34    -19.13   +1.04   -5.79
+be_upclocked 11ac 20M K=16 IF extender @60.48 GHz      211     52  -20.39    1.50 dB  0.60 dB       -15.99  -13.60    -18.91   +1.48   -5.31
+be 11ac 20M K=1 @6 GHz (WiFi 7 chain)                  211     52  -19.78    1.23 dB  0.60 dB       -16.01  -14.21    -19.27   +0.52   -5.06
+be_upclocked 11ac 20M K=4 @60.48 GHz                   211     52  -19.79    1.36 dB  0.60 dB       -15.86  -14.02    -18.79   +1.00   -4.78
+be_upclocked 11ac 20M K=8 @60.48 GHz                   211     52  -20.05    1.40 dB  0.60 dB       -15.94  -14.19    -19.12   +0.93   -4.93
+be_upclocked 11ac 20M K=16 @60.48 GHz                  211     52  -20.33    1.41 dB  0.60 dB       -16.08  -14.20    -18.88   +1.45   -4.68
+be_upclocked 11ac 20M K=32 @60.48 GHz                  211     52  -20.61    1.42 dB  0.60 dB       -16.24  -14.30    -18.97   +1.63   -4.67
+400 packets a row.  symbols = OFDM data symbols a packet; EVM = their mean (the floor's reading, at the cap MCS); symbol std = the scatter of one symbol's EVM; if white = that scatter for white noise of the same power; worst symbol = the mean over packets of the worst symbol's error; at 1 % = that worst symbol at the 99th percentile of the packets; eq-EVM, eq-1 % = the equivalent floor less each.
+equivalent floor between the EVM and the mean worst symbol: 9 of 9 rows; equivalent floor less the worst symbol at 1 %: -5.79 … -4.67 dB
+
+== A6. the same reading with the LO phase noise off (the front end's one change) ==
+row                                                    EVM symbol std worst symbol  at 1 %  1 %-EVM   with the phase noise: 1 %-EVM
+be 11ac 20M IF extender @60.48 GHz                  -21.35    1.54 dB       -16.65  -14.84    +6.52                           +5.85
+be_upclocked 11ac 20M K=4 IF extender @60.48 GHz    -21.46    1.51 dB       -16.74  -14.80    +6.65                           +6.37
+be_upclocked 11ac 20M K=8 IF extender @60.48 GHz    -21.55    1.54 dB       -16.71  -14.73    +6.82                           +6.83
+be_upclocked 11ac 20M K=16 IF extender @60.48 GHz   -21.48    1.52 dB       -16.84  -15.06    +6.42                           +6.79
+be 11ac 20M K=1 @6 GHz (WiFi 7 chain)               -21.36    1.43 dB       -16.83  -14.56    +6.81                           +5.57
+be_upclocked 11ac 20M K=4 @60.48 GHz                -21.36    1.43 dB       -16.82  -14.57    +6.79                           +5.78
+be_upclocked 11ac 20M K=8 @60.48 GHz                -21.38    1.44 dB       -16.83  -14.56    +6.82                           +5.86
+be_upclocked 11ac 20M K=16 @60.48 GHz               -21.38    1.44 dB       -16.83  -14.56    +6.82                           +6.13
+be_upclocked 11ac 20M K=32 @60.48 GHz               -21.40    1.44 dB       -16.84  -14.59    +6.81                           +6.30
+worst symbol at 1 % over the EVM: +5.57 … +6.83 dB with the LO phase noise, +6.42 … +6.82 dB without.  Each row is calibrated again on the changed front end; the MCS is section 5's.
+
+== A7. each symbol's error in two parts: one rotation of the whole symbol (the common phase the pilots' estimate left), and the rest ==
+row                                                 common    rest rest std rest: 1 %-mean common in worst   LO off: common    rest rest std rest: 1 %-mean
+be 11ac 20M IF extender @60.48 GHz                  -32.49  -19.97  1.29 dB          +6.04           6.2 %           -37.94  -21.45  1.53 dB          +6.55
+be_upclocked 11ac 20M K=4 IF extender @60.48 GHz    -30.85  -20.23  1.38 dB          +6.31          10.6 %           -37.65  -21.56  1.51 dB          +6.67
+be_upclocked 11ac 20M K=8 IF extender @60.48 GHz    -30.77  -20.56  1.44 dB          +6.61          13.2 %           -37.70  -21.66  1.54 dB          +6.83
+be_upclocked 11ac 20M K=16 IF extender @60.48 GHz   -30.92  -20.79  1.44 dB          +6.53          16.9 %           -37.85  -21.58  1.52 dB          +6.47
+be 11ac 20M K=1 @6 GHz (WiFi 7 chain)               -32.57  -20.02  1.21 dB          +5.52           6.7 %           -38.57  -21.45  1.42 dB          +6.77
+be_upclocked 11ac 20M K=4 @60.48 GHz                -30.47  -20.18  1.31 dB          +5.62          12.8 %           -38.33  -21.45  1.42 dB          +6.75
+be_upclocked 11ac 20M K=8 @60.48 GHz                -30.50  -20.46  1.35 dB          +5.70          14.4 %           -38.60  -21.46  1.43 dB          +6.78
+be_upclocked 11ac 20M K=16 @60.48 GHz               -30.73  -20.75  1.36 dB          +5.92          15.7 %           -38.36  -21.47  1.43 dB          +6.78
+be_upclocked 11ac 20M K=32 @60.48 GHz               -31.03  -21.02  1.37 dB          +6.15          15.6 %           -38.81  -21.48  1.43 dB          +6.77
+common, rest = the two parts' mean power (dB; they add up to section 5's EVM); rest std = the scatter of one symbol's rest; rest: 1 %-mean = the worst symbol's rest at the 99th percentile of the packets over the rest's mean; common in worst = the common part's share of the error in the packets' worst symbols.
+the rest's tail over its mean: +5.52 … +6.61 dB with the LO phase noise, +6.47 … +6.83 dB without; the common part in the worst symbols: 6.2 … 16.9 %
+
+equivalent floor - EVM floor: at the cap MCS +0.47 … +1.76 dB; at the MCS above +0.60 … +1.31 dB
+verdicts: holds: 9; on the line: 0; does not hold: 0; no crossing: 0
+
+######## part B: the two 802.11ay rows, the table's ay calibration, flat channel ########
+
+== B1. what is checked ==
+the table's decoder cap of each 802.11ay row on the chains of the table's one ay calibration (compare.ay_calibration_config; example 04 §1b: dec cap, calibrated): the fastest MCS whose floor, at the points its tones or chips carry, sits 3 dB (assumed.decoder_cap_margin_db [assumed]) under the noise its measured threshold tolerates (data/spec/ay_per_thresholds.yaml)
+the check: a 4096-byte PSDU in whole codewords, the packet those thresholds were measured with (ay.coding.sweep_packet); down the ladder from the cap by rate, 8 MCS deep, 400 packets with no noise each, on the table's front end and with its LO phase noise off; the first 3 MCS with fewer packet errors than the target are swept
+
+== B2. coded PSDUs with no noise, down the ladder from the table's cap ==
+row                                   MCS modulation    rate    Mb/s      T   floor over its line    errors EVM here   LO off: errors     EVM
+ay_ofdm EDMG channel 2 @60.48 GHz      18 64-QAM         3/4    6565  17.81  -20.99      +0.18 dB     0/400   -21.15            0/400  -22.03
+ay_ofdm EDMG channel 2 @60.48 GHz      17 64-QAM         5/8    5471  15.79  -20.99      +2.20 dB     0/400   -21.14            0/400  -21.99
+ay_ofdm EDMG channel 2 @60.48 GHz      15 16-QAM         7/8    5106  14.45  -21.05      +3.60 dB     0/400   -21.16            0/400  -22.01
+ay_ofdm EDMG channel 2 @60.48 GHz      14 16-QAM       13/16    4742  13.69  -21.05      +4.36 dB     0/400   -21.15            0/400  -21.98
+ay_ofdm EDMG channel 2 @60.48 GHz      16 64-QAM         1/2    4377  13.52  -20.99      +4.47 dB     0/400   -21.13            0/400  -21.97
+ay_ofdm EDMG channel 2 @60.48 GHz      13 16-QAM         3/4    4377  12.28  -21.05      +5.77 dB     0/400   -21.14            0/400  -21.99
+ay_ofdm EDMG channel 2 @60.48 GHz      12 16-QAM         5/8    3647  10.60  -21.05      +7.45 dB     0/400   -21.13            0/400  -21.97
+ay_ofdm EDMG channel 2 @60.48 GHz      11 16-QAM         1/2    2918   8.73  -21.05      +9.32 dB     0/400   -21.12            0/400  -21.95
+ay_sc EDMG channel 2 @60.48 GHz        21 π/2-64-QAM     7/8    8085  20.18  -24.35      +1.17 dB   131/400   -23.90            0/400  -27.12
+ay_sc EDMG channel 2 @60.48 GHz        20 π/2-64-QAM   13/16    7508  19.22  -24.35      +2.13 dB    47/400   -23.98            0/400  -27.10
+ay_sc EDMG channel 2 @60.48 GHz        19 π/2-64-QAM     3/4    6930  17.59  -24.35      +3.76 dB    15/400   -23.95            0/400  -27.12
+ay_sc EDMG channel 2 @60.48 GHz        18 π/2-64-QAM     5/8    5775  15.61  -24.35      +5.74 dB     3/400   -23.97            0/400  -27.12
+ay_sc EDMG channel 2 @60.48 GHz        16 π/2-16-QAM     7/8    5390  14.35  -24.78      +7.43 dB     0/400   -24.37            0/400  -28.01
+ay_sc EDMG channel 2 @60.48 GHz        15 π/2-16-QAM   13/16    5005  13.58  -24.78      +8.20 dB     0/400   -24.41            0/400  -28.01
+ay_sc EDMG channel 2 @60.48 GHz        17 π/2-64-QAM     1/2    4620  13.34  -24.35      +8.01 dB     0/400   -24.02            0/400  -27.11
+ay_sc EDMG channel 2 @60.48 GHz        14 π/2-16-QAM     3/4    4620  12.17  -24.78      +9.61 dB     0/400   -24.43            0/400  -28.01
+floor = the table's, at the points this MCS's tones / chips carry (one short packet); over its line = how far it is under T + margin; errors = packets lost with no noise at all; EVM here = the mean EVM of these 4096-byte packets.  The first row of each block is the table's cap.
+
+ay_sc EDMG channel 2 @60.48 GHz MCS21, no noise: where in the block the error sits (40 packets, 560 blocks of 448 data symbols; a codeword rides on 112)
+front end                EVM   by eighth of the block, guard to guard                       one codeword's symbols:  median     p99   worst  p99 − EVM
+the table's           -23.97   -24.77 -23.87 -23.53 -23.45 -23.57 -23.72 -24.10 -25.05                          -25.02  -18.14  -15.08    +5.83 dB
+LO phase noise off    -27.12   -27.10 -27.09 -27.07 -27.18 -27.06 -27.10 -27.19 -27.19                          -27.24  -25.19  -24.71    +1.93 dB
+the receiver follows the phase with a straight line between the two guard intervals of a block (assumed.ay_receiver [assumed]: sc_phase); what the LO's phase does inside the block stays on the data.  The floor the table reads is the EVM column; a codeword is decoded on its own run of symbols, and a packet is lost with its worst codeword.
+
+== B3. the sweeps ==
+row                                   MCS      T predicted  measured interval         eq. floor over its line interval         verdict
+ay_ofdm EDMG channel 2 @60.48 GHz      18  17.81     20.65     22.14 [22.02, 22.35]      -19.81      -1.00 dB [-1.15, -0.88]   does not hold
+ay_ofdm EDMG channel 2 @60.48 GHz      17  15.79     17.35     18.03 [17.85, 18.22]      -19.74      +0.95 dB [+0.59, +1.38]   holds
+ay_ofdm EDMG channel 2 @60.48 GHz      15  14.45     15.52     15.97 [15.85, 16.02]      -19.75      +2.30 dB [+2.03, +2.78]   holds
+ay_sc EDMG channel 2 @60.48 GHz        18  15.61     16.23     21.71 [20.81, 22.15]      -16.83      -1.78 dB [-1.93, -1.40]   does not hold
+ay_sc EDMG channel 2 @60.48 GHz        16  14.35     14.76     16.85 [16.56, 17.82]      -17.94      +0.59 dB [-0.46, +1.14]   on the line
+ay_sc EDMG channel 2 @60.48 GHz        15  13.58     13.92     14.81 [14.69, 14.95]      -19.67      +3.09 dB [+2.45, +3.74]   holds
+points (SNR:errors/packets):
+  ay_ofdm EDMG channel 2 @60.48 GHz MCS18: 19.15:15/17 19.65:15/18 20.15:15/45 20.65:15/125 21.15:10/200 21.65:60/1840 22.15:29/3000 22.65:16/3000 23.15:0/200
+  ay_ofdm EDMG channel 2 @60.48 GHz MCS17: 15.85:15/15 16.35:15/25 16.85:15/67 17.35:11/200 17.85:41/3000 18.35:17/3000 18.85:0/200
+  ay_ofdm EDMG channel 2 @60.48 GHz MCS15: 14.02:15/15 14.52:15/19 15.02:15/70 15.52:60/1799 16.02:26/3000
+  ay_sc EDMG channel 2 @60.48 GHz MCS18: 14.73:15/15 15.23:15/15 15.73:15/20 16.23:15/26 16.73:15/41 17.23:15/140 17.73:13/200 18.23:11/200 18.73:7/200 19.23:6/200 19.73:6/200 20.23:60/2677 20.73:48/3000 21.23:4/200 21.73:29/3000 22.23:26/3000
+  ay_sc EDMG channel 2 @60.48 GHz MCS16: 13.26:15/15 13.76:15/15 14.26:15/25 14.76:15/82 15.26:15/153 15.76:60/2070 16.26:44/3000 16.76:35/3000 17.26:1/200 17.76:1/200 18.26:0/200
+  ay_sc EDMG channel 2 @60.48 GHz MCS15: 12.42:15/15 12.92:15/21 13.42:15/72 13.92:60/962 14.42:60/2434 14.92:23/3000 15.42:0/200
+
+== B4. the table's cap, and the fastest MCS the packet error rate carries ==
+ay_ofdm EDMG channel 2 @60.48 GHz: the table's cap MCS18 — does not hold; by PER: MCS17
+ay_sc EDMG channel 2 @60.48 GHz: the table's cap MCS21 — error floor; by PER: MCS16; packets lost with no noise: MCS21 131/400, MCS20 47/400, MCS19 15/400
+by PER = the fastest swept MCS whose own line the equivalent floor clears or straddles (measured at that MCS; the be rows' 'cap (PER)' is the cap MCS's equivalent floor asked again).  error floor = the chain loses that MCS's packets with no noise: no sweep can cross.
+
+######## part C: the 11be rows, calibrated chains, the preset channel ########
+
+== C1. what is checked ==
+the table's calibrated decoder cap with its one term for the channel: the tail beyond the guard interval, taken as noise and added to the flat-channel floor (compare.calibrated_decoder_floor_db); the thresholds stay the flat ones
+the check: at that cap MCS, the ideal chain on the rows' own channel (what the channel alone costs) and the calibrated chain on it; SNR = received signal over noise, packet by packet (no fading margin in it)
+channel: tdl_exp, rms delay 7 ns (assumed.cr_rms_delay_ns [assumed]), LOS K 10 dB (assumed.cr_los_k_db [assumed]), one realisation a packet
+
+== C2. what the table says ==
+row                                                flat floor tail term   floor   cap over its line
+be 11be 80M IF extender @60.48 GHz                     -20.20         —  -20.20  MCS6      +0.57 dB
+be_upclocked 11be 80M K=4 IF extender @60.48 GHz       -20.23    -134.5  -20.23  MCS6      +0.60 dB
+be 11be 80M K=1 @6 GHz (WiFi 7 chain)                  -20.34         —  -20.34  MCS6      +0.71 dB
+be_upclocked 11be 80M K=4 @60.48 GHz                   -20.34    -134.5  -20.34  MCS6      +0.71 dB
+be_upclocked 11be 80M K=8 @60.48 GHz                   -20.43     -72.5  -20.43  MCS6      +0.80 dB
+be_upclocked 11be 80M K=16 @60.48 GHz                  -20.53     -41.4  -20.50  MCS6      +0.87 dB
+be_upclocked 11be 80M K=32 @60.48 GHz                  -20.80     -25.9  -19.64  MCS6      +0.01 dB
+be 11be 320M IF extender @60.48 GHz                    -19.94         —  -19.94  MCS6      +0.42 dB
+be 11be 320M IF ext. PA bypass @60.48 GHz              -19.86         —  -19.86  MCS6      +0.34 dB
+
+== C3. the packet error rate on the channel, at the cap MCS ==
+row                                                T flat | ideal: pred. measured interval         eq. floor | chain: pred. measured interval         eq. floor
+be 11be 80M IF extender @60.48 GHz                  16.63 |        16.63    17.39 [17.29, 17.55]      -24.58 |        19.14    20.51 [20.36, 20.63]      -18.92
+be_upclocked 11be 80M K=4 IF extender @60.48 GHz    16.63 |        16.63    17.49 [17.42, 17.60]      -24.07 |        19.12    20.91 [20.81, 21.06]      -18.66
+be 11be 80M K=1 @6 GHz (WiFi 7 chain)               16.63 |        16.63    17.15 [17.08, 17.22]      -26.11 |        19.04    19.89 [19.79, 20.01]      -19.40
+be_upclocked 11be 80M K=4 @60.48 GHz                16.63 |        16.63    17.40 [17.34, 17.49]      -24.51 |        19.04    20.82 [20.04, 21.04]      -18.71
+be_upclocked 11be 80M K=8 @60.48 GHz                16.63 |        16.63    17.39 [17.33, 17.47]      -24.57 |        18.97    21.20 [20.94, 21.49]      -18.50
+be_upclocked 11be 80M K=16 @60.48 GHz               16.63 |        16.64    17.29 [17.24, 17.35]      -25.15 |        18.92    21.96 [21.74, 22.13]      -18.14
+be_upclocked 11be 80M K=32 @60.48 GHz               16.63 |        17.17    17.62 [17.57, 17.68]      -23.55 |        19.64    22.61 [22.39, 23.70]      -17.89
+be 11be 320M IF extender @60.48 GHz                 16.52 |        16.52    17.50 [17.43, 17.63]      -23.45 |        19.16    20.38 [20.30, 20.48]      -18.82
+be 11be 320M IF ext. PA bypass @60.48 GHz           16.52 |        16.52    17.50 [17.43, 17.63]      -23.45 |        19.22    20.45 [20.37, 20.57]      -18.77
+ideal = the ideal chain on the channel: its crossing is the channel's own threshold; read back through the flat threshold it is the channel's equivalent floor (the table's tail term is its prediction; '—' = the crossing is at or under the flat threshold).  chain = the calibrated chain on the channel.
+points (SNR:errors/packets):
+  be 11be 80M IF extender @60.48 GHz ideal: 15.13:15/15 15.63:15/15 16.13:15/17 16.63:15/86 17.13:55/3000 17.63:17/3000
+  be 11be 80M IF extender @60.48 GHz chain: 17.64:15/15 18.14:15/18 18.64:15/31 19.14:15/98 19.64:12/200 20.14:55/3000 20.64:24/3000
+  be_upclocked 11be 80M K=4 IF extender @60.48 GHz ideal: 15.13:15/15 15.63:15/15 16.13:15/16 16.63:15/39 17.13:60/1301 17.63:17/3000 18.13:0/200
+  be_upclocked 11be 80M K=4 IF extender @60.48 GHz chain: 17.62:15/15 18.12:15/15 18.62:15/19 19.12:15/25 19.62:15/83 20.12:60/1071 20.62:60/2790 21.12:17/3000 21.62:12/3000 22.12:0/200
+  be 11be 80M K=1 @6 GHz (WiFi 7 chain) ideal: 15.13:15/15 15.63:15/15 16.13:15/18 16.63:60/522 17.13:33/3000 17.63:3/3000
+  be 11be 80M K=1 @6 GHz (WiFi 7 chain) chain: 17.54:15/15 18.04:15/18 18.54:15/31 19.04:15/168 19.54:60/2305 20.04:20/3000
+  be_upclocked 11be 80M K=4 @60.48 GHz ideal: 15.13:15/15 15.63:15/15 16.13:15/15 16.63:15/49 17.13:60/1596 17.63:10/3000
+  be_upclocked 11be 80M K=4 @60.48 GHz chain: 17.54:15/15 18.04:15/15 18.54:15/23 19.04:15/44 19.54:15/121 20.04:5/200 20.54:51/3000 21.04:20/3000 21.54:0/200
+  be_upclocked 11be 80M K=8 @60.48 GHz ideal: 15.13:15/15 15.63:15/15 16.13:15/15 16.63:15/30 17.13:60/1420 17.63:8/3000 18.13:0/200
+  be_upclocked 11be 80M K=8 @60.48 GHz chain: 17.47:15/15 17.97:15/15 18.47:15/16 18.97:15/28 19.47:15/48 19.97:12/200 20.47:60/1677 20.97:39/3000 21.47:22/3000 21.97:0/200
+  be_upclocked 11be 80M K=16 @60.48 GHz ideal: 15.14:15/15 15.64:15/15 16.14:15/15 16.64:15/29 17.14:60/1937 17.64:2/3000
+  be_upclocked 11be 80M K=16 @60.48 GHz chain: 17.42:15/15 17.92:15/15 18.42:15/15 18.92:15/25 19.42:15/38 19.92:15/151 20.42:15/177 20.92:9/200 21.42:54/3000 21.92:32/3000 22.42:14/3000 22.92:0/200
+  be_upclocked 11be 80M K=32 @60.48 GHz ideal: 15.67:15/15 16.17:15/15 16.67:15/17 17.17:60/289 17.67:21/3000 18.17:0/200
+  be_upclocked 11be 80M K=32 @60.48 GHz chain: 18.14:15/15 18.64:15/18 19.14:15/21 19.64:15/36 20.14:15/96 20.64:15/102 21.14:13/200 21.64:60/1858 22.14:50/3000 22.64:29/3000 23.14:2/200 23.64:1/200 24.14:0/200
+  be 11be 320M IF extender @60.48 GHz ideal: 15.02:15/15 15.52:15/15 16.02:15/15 16.52:15/24 17.02:60/774 17.52:28/3000 18.02:0/200
+  be 11be 320M IF extender @60.48 GHz chain: 17.66:15/15 18.16:15/16 18.66:15/17 19.16:15/62 19.66:60/588 20.16:60/2985 20.66:12/3000
+  be 11be 320M IF ext. PA bypass @60.48 GHz ideal: 15.02:15/15 15.52:15/15 16.02:15/15 16.52:15/24 17.02:60/774 17.52:28/3000 18.02:0/200
+  be 11be 320M IF ext. PA bypass @60.48 GHz chain: 17.72:15/15 18.22:15/16 18.72:15/16 19.22:15/63 19.72:15/110 20.22:58/3000 20.72:14/3000
+
+== C4. the cap's line, asked on the channel ==
+row                                                  cap floor (table) eq. floor over its line interval         verdict        chain alone flat (ex. 17)
+be 11be 80M IF extender @60.48 GHz                  MCS6        -20.20    -18.92      -0.71 dB [-0.82, -0.55]   does not hold       -20.29        -19.85
+be_upclocked 11be 80M K=4 IF extender @60.48 GHz    MCS6        -20.23    -18.66      -0.97 dB [-1.08, -0.87]   does not hold       -20.14        -19.47
+be 11be 80M K=1 @6 GHz (WiFi 7 chain)               MCS6        -20.34    -19.40      -0.23 dB [-0.36, -0.07]   does not hold       -20.45        -20.21
+be_upclocked 11be 80M K=4 @60.48 GHz                MCS6        -20.34    -18.71      -0.92 dB [-1.07, -0.29]   does not hold       -20.04        -19.73
+be_upclocked 11be 80M K=8 @60.48 GHz                MCS6        -20.43    -18.50      -1.13 dB [-1.30, -0.95]   does not hold       -19.73        -19.25
+be_upclocked 11be 80M K=16 @60.48 GHz               MCS6        -20.50    -18.14      -1.49 dB [-1.58, -1.37]   does not hold       -19.10        -18.83
+be_upclocked 11be 80M K=32 @60.48 GHz               MCS6        -19.64    -17.89      -1.74 dB [-2.06, -1.63]   does not hold       -19.27        -18.82
+be 11be 320M IF extender @60.48 GHz                 MCS6        -19.94    -18.82      -0.70 dB [-0.77, -0.55]   does not hold       -20.66        -19.83
+be 11be 320M IF ext. PA bypass @60.48 GHz           MCS6        -19.86    -18.77      -0.75 dB [-0.83, -0.61]   does not hold       -20.58        -19.76
+eq. floor = the chain's crossing on the channel read back through the flat threshold: what the table's rule is asked about.  chain alone = the same crossing read back through the channel's own threshold (the ideal chain's crossing): what the chain adds on this channel; flat (ex. 17) = its equivalent floor on the flat channel (derived.decoder_cap_per_check, stored).
+
+######## part D: the 11be rows, chains as built (the uncalibrated column), flat channel ########
+mmw60 0.3.0; full; the comparison table's 11be rows on the table's front end (built from the upclock_zero_if K = 8 preset at 60.48 GHz, as example 04 builds it)
+[spec] = read in the original, quoted in data/spec; [survey, unverified] = read from a search snippet only; [assumed] = this library's choice; [derived] = computed from entries
+
+== D1. what is checked ==
+front end (one instance for every row): PA rapp_11ad, back-off 7.5 dB from psat, Pout 7.1 dBm; LO IPN -31.1 dBc
+the rule (frontend/grid.py::decoder_cap): the highest MCS whose ideal-chain threshold T (data/spec/per_thresholds.yaml, PER 0.01) the floor clears by 3 dB (assumed.decoder_cap_margin_db [assumed]); the SNR it then needs is -10 log10(10^(-T/10) - 10^(floor/10))
+the floor: mean EVM of 12 packets on the chain as built (the table's uncalibrated column), flat channel, no noise (assumed.cal_td_packets [assumed])
+the check: coded packets on that same chain; equivalent floor = 10 log10(10^(-T/10) - 10^(-SNR measured/10)), the noise term that would put the crossing where it was measured
+sweeps: 0.5 dB grid from -1.5 to +6 dB round the prediction (a sweep stops at the first point past the target), 200 packets or 15 errors a point; the two points bracketing PER 0.01 run on to 60 errors or 3000 packets; intervals are 95 % bootstrap — the threshold table's own method (tools/measure_thresholds.py)
+SNR = per active subcarrier Es/N0; channel flat (the channel's tail beyond the guard interval is not in the sweep)
+
+== D2. what the table says (example 04 §4b, left of the bar) and the chains as built read as the calibrated ones are ==
+row                                                chains           floor   cap over its line   the table's own column (analytic sum / one packet)
+be 11be 80M IF extender @60.48 GHz                 as_built        -20.20  MCS6      +0.57 dB   floor -19.59, cap MCS5
+be_upclocked 11be 80M K=4 IF extender @60.48 GHz   as_built        -20.23  MCS6      +0.60 dB   floor -19.61, cap MCS5-6
+be 11be 80M K=1 @6 GHz (WiFi 7 chain)              as_built        -19.88  MCS6      +0.25 dB   floor -19.35, cap MCS5
+be_upclocked 11be 80M K=4 @60.48 GHz               as_built        -18.92  MCS5      +0.81 dB   floor -18.50, cap MCS5
+be_upclocked 11be 80M K=8 @60.48 GHz               as_built        -16.18  MCS4      +1.93 dB   floor -16.17, cap MCS4
+be_upclocked 11be 80M K=16 @60.48 GHz              as_built        -11.28  MCS3      +0.75 dB   floor -11.30, cap MCS3
+be_upclocked 11be 80M K=32 @60.48 GHz              as_built         -4.70  MCS0      +2.50 dB   floor -4.73, cap MCS0
+be 11be 320M IF extender @60.48 GHz                as_built        -19.94  MCS6      +0.42 dB   floor -19.51, cap MCS5
+be 11be 320M IF ext. PA bypass @60.48 GHz          as_built        -19.86  MCS6      +0.34 dB   floor -19.51, cap MCS5
+chains: as_built = no calibration sequence run by this library (topology A's chip is calibrated as it is built: the same chains as its calibrated column).  The cap is asked from the measured floor; 'over its line' = how far that floor is under T + margin of the cap MCS.
+
+== D3. the packet error rate on the chains as built ==
+row                                                 MCS      T predicted  measured interval         meas-pred eq. floor interval           eq-EVM floor
+be 11be 80M IF extender @60.48 GHz                    6  16.63     19.14     19.44 [19.36, 19.54]       +0.30    -19.85 [-19.94, -19.74]          +0.35
+be_upclocked 11be 80M K=4 IF extender @60.48 GHz      6  16.63     19.12     19.82 [19.74, 19.92]       +0.70    -19.47 [-19.54, -19.37]          +0.76
+be 11be 80M K=1 @6 GHz (WiFi 7 chain)                 6  16.63     19.41     19.80 [19.67, 19.95]       +0.39    -19.49 [-19.61, -19.35]          +0.39
+be_upclocked 11be 80M K=4 @60.48 GHz                  5  15.11     17.45     17.67 [17.60, 17.76]       +0.23    -18.62 [-18.71, -18.51]          +0.30
+be_upclocked 11be 80M K=8 @60.48 GHz                  4  11.25     12.93     13.25 [13.19, 13.33]       +0.32    -15.58 [-15.69, -15.44]          +0.60
+be_upclocked 11be 80M K=16 @60.48 GHz                 3   7.53      9.91     10.12 [10.06, 10.19]       +0.21    -11.01 [-11.08, -10.92]          +0.27
+be_upclocked 11be 80M K=32 @60.48 GHz                 0  -0.80      0.64      1.18 [1.12, 1.25]         +0.54     -3.57 [-3.68, -3.44]            +1.13
+be 11be 320M IF extender @60.48 GHz                   6  16.52     19.16     19.25 [19.20, 19.32]       +0.09    -19.83 [-19.89, -19.76]          +0.11
+be 11be 320M IF ext. PA bypass @60.48 GHz             6  16.52     19.22     19.31 [19.26, 19.38]       +0.09    -19.76 [-19.82, -19.69]          +0.10
+predicted 'never' = the floor alone is over that MCS's threshold; measured 'never' = no crossing between the points the sweep ran: it ends at the grid's last point, or at the first point with no error in the coarse pass — and the refinement can then lift that point back over the target (the interval beside it is still the bootstrap's).  eq-EVM floor > 0: the decoder sees more than the EVM reading says.
+
+points (SNR:errors/packets):
+  be 11be 80M IF extender @60.48 GHz MCS6: 17.64:15/15 18.14:15/28 18.64:15/59 19.14:60/1884 19.64:14/3000 20.14:0/200
+  be_upclocked 11be 80M K=4 IF extender @60.48 GHz MCS6: 17.62:15/15 18.12:15/17 18.62:15/36 19.12:15/142 19.62:58/3000 20.12:11/3000 20.62:0/200
+  be 11be 80M K=1 @6 GHz (WiFi 7 chain) MCS6: 17.91:15/15 18.41:15/21 18.91:15/93 19.41:60/2794 19.91:24/3000 20.41:0/200
+  be_upclocked 11be 80M K=4 @60.48 GHz MCS5: 15.95:15/15 16.45:15/19 16.95:15/98 17.45:60/2500 17.95:10/3000
+  be_upclocked 11be 80M K=8 @60.48 GHz MCS4: 11.43:15/15 11.93:15/15 12.43:15/21 12.93:60/1167 13.43:12/3000
+  be_upclocked 11be 80M K=16 @60.48 GHz MCS3: 8.41:15/15 8.91:15/15 9.41:15/30 9.91:60/1892 10.41:6/3000
+  be_upclocked 11be 80M K=32 @60.48 GHz MCS0: -0.86:15/15 -0.36:15/15 0.14:15/15 0.64:60/121 1.14:35/3000 1.64:4/3000
+  be 11be 320M IF extender @60.48 GHz MCS6: 17.66:15/15 18.16:15/20 18.66:15/83 19.16:50/3000 19.66:3/3000
+  be 11be 320M IF ext. PA bypass @60.48 GHz MCS6: 17.72:15/15 18.22:15/20 18.72:15/99 19.22:50/3000 19.72:3/3000
+
+== D4. the cap asked again from the equivalent floor of the cap MCS ==
+row                                                cap (table) eq. floor  cap (PER) over its line interval         verdict
+be 11be 80M IF extender @60.48 GHz                        MCS6    -19.85       MCS6      +0.22 dB [+0.07, +0.39]   holds
+be_upclocked 11be 80M K=4 IF extender @60.48 GHz          MCS6    -19.47       MCS5      -0.16 dB [-0.29, -0.02]   does not hold
+be 11be 80M K=1 @6 GHz (WiFi 7 chain)                     MCS6    -19.49       MCS5      -0.14 dB [-0.31, +0.05]   on the line
+be_upclocked 11be 80M K=4 @60.48 GHz                      MCS5    -18.62       MCS5      +0.51 dB [+0.34, +0.68]   holds
+be_upclocked 11be 80M K=8 @60.48 GHz                      MCS4    -15.58       MCS4      +1.33 dB [+1.11, +1.57]   holds
+be_upclocked 11be 80M K=16 @60.48 GHz                     MCS3    -11.01       MCS3      +0.48 dB [+0.39, +0.73]   holds
+be_upclocked 11be 80M K=32 @60.48 GHz                     MCS0     -3.57       MCS0      +1.37 dB [+1.15, +1.63]   holds
+be 11be 320M IF extender @60.48 GHz                       MCS6    -19.83       MCS6      +0.31 dB [+0.24, +0.51]   holds
+be 11be 320M IF ext. PA bypass @60.48 GHz                 MCS6    -19.76       MCS6      +0.24 dB [+0.17, +0.44]   holds
+over its line = how far the equivalent floor clears T + margin of the table's cap; its interval takes the measured crossing's interval and the threshold's own (data/spec/per_thresholds.yaml, ci_db) corner to corner.  holds = the whole interval clears the line; on the line = it straddles the line; does not hold = none of it clears.  cap (PER) carries the crossing's interval only.
+
+== D5. the same chains' error, OFDM symbol by OFDM symbol (no noise, at the cap MCS) ==
+row                                                symbols  tones     EVM symbol std if white worst symbol  at 1 % eq. floor  eq-EVM  eq-1 %
+be 11be 80M IF extender @60.48 GHz                       8    980  -20.11    0.41 dB  0.14 dB       -19.54  -18.87    -19.85   +0.26   -0.98
+be_upclocked 11be 80M K=4 IF extender @60.48 GHz         8    980  -20.12    0.54 dB  0.14 dB       -19.37  -18.24    -19.47   +0.65   -1.23
+be 11be 80M K=1 @6 GHz (WiFi 7 chain)                    8    980  -19.87    0.38 dB  0.14 dB       -19.33  -18.76    -19.49   +0.38   -0.73
+be_upclocked 11be 80M K=4 @60.48 GHz                     9    980  -18.92    0.43 dB  0.14 dB       -18.26  -17.45    -18.62   +0.30   -1.18
+be_upclocked 11be 80M K=8 @60.48 GHz                    12    980  -16.14    0.33 dB  0.14 dB       -15.53  -14.84    -15.58   +0.57   -0.74
+be_upclocked 11be 80M K=16 @60.48 GHz                   17    980  -11.29    0.21 dB  0.14 dB       -10.90  -10.53    -11.01   +0.28   -0.47
+be_upclocked 11be 80M K=32 @60.48 GHz                   67    980   -4.70    0.19 dB  0.14 dB        -4.25   -3.95     -3.57   +1.13   +0.38
+be 11be 320M IF extender @60.48 GHz                      2   3920  -19.90    0.27 dB  0.07 dB       -19.74  -19.14    -19.83   +0.07   -0.69
+be 11be 320M IF ext. PA bypass @60.48 GHz                2   3920  -19.81    0.27 dB  0.07 dB       -19.66  -19.09    -19.76   +0.05   -0.67
+400 packets a row.  symbols = OFDM data symbols a packet; EVM = their mean (the floor's reading, at the cap MCS); symbol std = the scatter of one symbol's EVM; if white = that scatter for white noise of the same power; worst symbol = the mean over packets of the worst symbol's error; at 1 % = that worst symbol at the 99th percentile of the packets; eq-EVM, eq-1 % = the equivalent floor less each.
+equivalent floor between the EVM and the mean worst symbol: 8 of 9 rows; equivalent floor less the worst symbol at 1 %: -1.23 … +0.38 dB
+
+== D6. the same reading with the LO phase noise off (the front end's one change) ==
+row                                                    EVM symbol std worst symbol  at 1 %  1 %-EVM   with the phase noise: 1 %-EVM
+be 11be 80M IF extender @60.48 GHz                  -21.83    0.47 dB       -21.14  -20.36    +1.47                           +1.24
+be_upclocked 11be 80M K=4 IF extender @60.48 GHz    -21.84    0.47 dB       -21.15  -20.39    +1.45                           +1.88
+be 11be 80M K=1 @6 GHz (WiFi 7 chain)               -21.50    0.42 dB       -20.88  -20.11    +1.39                           +1.11
+be_upclocked 11be 80M K=4 @60.48 GHz                -20.18    0.35 dB       -19.60  -18.84    +1.34                           +1.48
+be_upclocked 11be 80M K=8 @60.48 GHz                -16.76    0.27 dB       -16.19  -15.73    +1.03                           +1.31
+be_upclocked 11be 80M K=16 @60.48 GHz               -11.49    0.19 dB       -11.14  -10.90    +0.59                           +0.75
+be_upclocked 11be 80M K=32 @60.48 GHz                -4.75    0.18 dB        -4.32   -4.10    +0.66                           +0.75
+be 11be 320M IF extender @60.48 GHz                 -21.60    0.20 dB       -21.49  -21.11    +0.49                           +0.76
+be 11be 320M IF ext. PA bypass @60.48 GHz           -21.48    0.20 dB       -21.37  -21.00    +0.48                           +0.72
+worst symbol at 1 % over the EVM: +0.72 … +1.88 dB with the LO phase noise, +0.48 … +1.47 dB without.  Each row is calibrated again on the changed front end; the MCS is section 5's.
+
+== D7. each symbol's error in two parts: one rotation of the whole symbol (the common phase the pilots' estimate left), and the rest ==
+row                                                 common    rest rest std rest: 1 %-mean common in worst   LO off: common    rest rest std rest: 1 %-mean
+be 11be 80M IF extender @60.48 GHz                  -38.54  -20.17  0.40 dB          +1.13           1.9 %           -42.26  -21.87  0.47 dB          +1.45
+be_upclocked 11be 80M K=4 IF extender @60.48 GHz    -36.67  -20.22  0.53 dB          +1.74           3.1 %           -41.42  -21.89  0.46 dB          +1.43
+be 11be 80M K=1 @6 GHz (WiFi 7 chain)               -38.46  -19.93  0.37 dB          +1.08           2.1 %           -42.55  -21.53  0.42 dB          +1.42
+be_upclocked 11be 80M K=4 @60.48 GHz                -36.25  -19.01  0.42 dB          +1.39           2.7 %           -42.25  -20.20  0.34 dB          +1.32
+be_upclocked 11be 80M K=8 @60.48 GHz                -33.76  -16.22  0.32 dB          +1.28           2.8 %           -40.11  -16.78  0.26 dB          +1.01
+be_upclocked 11be 80M K=16 @60.48 GHz               -30.53  -11.34  0.20 dB          +0.66           2.4 %           -38.36  -11.50  0.19 dB          +0.59
+be_upclocked 11be 80M K=32 @60.48 GHz               -27.23   -4.72  0.19 dB          +0.72           0.9 %           -33.36   -4.76  0.18 dB          +0.66
+be 11be 320M IF extender @60.48 GHz                 -41.41  -19.93  0.27 dB          +0.74           0.8 %           -43.21  -21.63  0.19 dB          +0.48
+be 11be 320M IF ext. PA bypass @60.48 GHz           -41.37  -19.84  0.26 dB          +0.73           0.8 %           -43.13  -21.51  0.19 dB          +0.48
+common, rest = the two parts' mean power (dB; they add up to section 5's EVM); rest std = the scatter of one symbol's rest; rest: 1 %-mean = the worst symbol's rest at the 99th percentile of the packets over the rest's mean; common in worst = the common part's share of the error in the packets' worst symbols.
+the rest's tail over its mean: +0.66 … +1.74 dB with the LO phase noise, +0.48 … +1.45 dB without; the common part in the worst symbols: 0.8 … 3.1 %
+
+equivalent floor - EVM floor: at the cap MCS +0.10 … +1.13 dB; at the MCS above —
+verdicts: holds: 7; on the line: 1; does not hold: 1; no crossing: 0
+
+######## part E: the 11ac rows, chains as built (the uncalibrated column), flat channel ########
+mmw60 0.3.0; full; the comparison table's 11ac rows on the table's front end (built from the upclock_zero_if K = 8 preset at 60.48 GHz, as example 04 builds it)
+[spec] = read in the original, quoted in data/spec; [survey, unverified] = read from a search snippet only; [assumed] = this library's choice; [derived] = computed from entries
+
+== E1. what is checked ==
+front end (one instance for every row): PA rapp_11ad, back-off 7.5 dB from psat, Pout 7.1 dBm; LO IPN -31.1 dBc
+the rule (frontend/grid.py::decoder_cap): the highest MCS whose ideal-chain threshold T (data/spec/per_thresholds.yaml, PER 0.01) the floor clears by 3 dB (assumed.decoder_cap_margin_db [assumed]); the SNR it then needs is -10 log10(10^(-T/10) - 10^(floor/10))
+the floor: mean EVM of 12 packets on the chain as built (the table's uncalibrated column), flat channel, no noise (assumed.cal_td_packets [assumed])
+the check: coded packets on that same chain; equivalent floor = 10 log10(10^(-T/10) - 10^(-SNR measured/10)), the noise term that would put the crossing where it was measured
+sweeps: 0.5 dB grid from -1.5 to +6 dB round the prediction (a sweep stops at the first point past the target), 200 packets or 15 errors a point; the two points bracketing PER 0.01 run on to 60 errors or 3000 packets; intervals are 95 % bootstrap — the threshold table's own method (tools/measure_thresholds.py)
+SNR = per active subcarrier Es/N0; channel flat (the channel's tail beyond the guard interval is not in the sweep)
+
+== E2. what the table says (example 04 §4b, left of the bar) and the chains as built read as the calibrated ones are ==
+row                                                chains           floor   cap over its line   the table's own column (analytic sum / one packet)
+be 11ac 20M IF extender @60.48 GHz                 as_built        -19.95  MCS4      +2.62 dB   floor -19.71, cap MCS4
+be_upclocked 11ac 20M K=4 IF extender @60.48 GHz   as_built        -20.03  MCS4      +2.70 dB   floor -19.99, cap MCS4
+be_upclocked 11ac 20M K=8 IF extender @60.48 GHz   as_built        -20.40  MCS4      +3.07 dB   floor -20.23, cap MCS4
+be_upclocked 11ac 20M K=16 IF extender @60.48 GHz  as_built        -20.67  MCS4      +3.34 dB   floor -20.41, cap MCS4
+be 11ac 20M K=1 @6 GHz (WiFi 7 chain)              as_built        -19.49  MCS4      +2.16 dB   floor -18.87, cap MCS4
+be_upclocked 11ac 20M K=4 @60.48 GHz               as_built        -19.51  MCS4      +2.18 dB   floor -19.30, cap MCS4
+be_upclocked 11ac 20M K=8 @60.48 GHz               as_built        -19.59  MCS4      +2.26 dB   floor -19.14, cap MCS4
+be_upclocked 11ac 20M K=16 @60.48 GHz              as_built        -19.27  MCS4      +1.94 dB   floor -19.06, cap MCS4
+be_upclocked 11ac 20M K=32 @60.48 GHz              as_built        -16.50  MCS3      +2.49 dB   floor -16.48, cap MCS3
+chains: as_built = no calibration sequence run by this library (topology A's chip is calibrated as it is built: the same chains as its calibrated column).  The cap is asked from the measured floor; 'over its line' = how far that floor is under T + margin of the cap MCS.
+
+== E3. the packet error rate on the chains as built ==
+row                                                 MCS      T predicted  measured interval         meas-pred eq. floor interval           eq-EVM floor
+be 11ac 20M IF extender @60.48 GHz                    4  14.33     15.72     15.91 [15.81, 16.04]       +0.19    -19.49 [-19.73, -19.20]          +0.47
+be_upclocked 11ac 20M K=4 IF extender @60.48 GHz      4  14.33     15.69     16.08 [15.92, 16.27]       +0.39    -19.13 [-19.46, -18.76]          +0.90
+be_upclocked 11ac 20M K=8 IF extender @60.48 GHz      4  14.33     15.56     16.08 [15.92, 16.24]       +0.52    -19.13 [-19.45, -18.81]          +1.28
+be_upclocked 11ac 20M K=16 IF extender @60.48 GHz     4  14.33     15.48     16.19 [15.95, 16.41]       +0.71    -18.91 [-19.41, -18.52]          +1.76
+be 11ac 20M K=1 @6 GHz (WiFi 7 chain)                 4  14.33     15.91     16.04 [15.86, 16.24]       +0.14    -19.19 [-19.61, -18.81]          +0.30
+be_upclocked 11ac 20M K=4 @60.48 GHz                  4  14.33     15.90     16.19 [16.02, 16.50]       +0.29    -18.91 [-19.25, -18.39]          +0.60
+be_upclocked 11ac 20M K=8 @60.48 GHz                  4  14.33     15.86     16.50 [15.77, 16.77]       +0.64    -18.38 [-19.83, -18.00]          +1.21
+be_upclocked 11ac 20M K=16 @60.48 GHz                 4  14.33     16.01     17.15 [16.93, 17.33]       +1.14    -17.54 [-17.80, -17.35]          +1.73
+be_upclocked 11ac 20M K=32 @60.48 GHz                 3  11.01     12.45     12.64 [12.40, 13.55]       +0.19    -16.07 [-16.63, -14.54]          +0.44
+predicted 'never' = the floor alone is over that MCS's threshold; measured 'never' = no crossing between the points the sweep ran: it ends at the grid's last point, or at the first point with no error in the coarse pass — and the refinement can then lift that point back over the target (the interval beside it is still the bootstrap's).  eq-EVM floor > 0: the decoder sees more than the EVM reading says.
+
+points (SNR:errors/packets):
+  be 11ac 20M IF extender @60.48 GHz MCS4: 14.22:15/79 14.72:15/100 15.22:60/1782 15.72:48/3000 16.22:14/3000 16.72:0/200
+  be_upclocked 11ac 20M K=4 IF extender @60.48 GHz MCS4: 14.19:15/59 14.69:15/154 15.19:9/200 15.69:56/3000 16.19:25/3000 16.69:11/3000
+  be_upclocked 11ac 20M K=8 IF extender @60.48 GHz MCS4: 14.06:15/47 14.56:15/91 15.06:15/162 15.56:60/2380 16.06:31/3000 16.56:13/3000 17.06:1/200 17.56:1/200 18.06:0/200
+  be_upclocked 11ac 20M K=16 IF extender @60.48 GHz MCS4: 13.98:15/44 14.48:15/83 14.98:60/741 15.48:60/1971 15.98:39/3000 16.48:21/3000
+  be 11ac 20M K=1 @6 GHz (WiFi 7 chain) MCS4: 14.41:15/76 14.91:60/695 15.41:60/1900 15.91:37/3000 16.41:17/3000
+  be_upclocked 11ac 20M K=4 @60.48 GHz MCS4: 14.4:15/71 14.9:15/184 15.4:60/1195 15.9:46/3000 16.4:22/3000 16.9:1/200 17.4:0/200
+  be_upclocked 11ac 20M K=8 @60.48 GHz MCS4: 14.36:15/62 14.86:15/108 15.36:12/200 15.86:4/200 16.36:36/3000 16.86:19/3000 17.36:5/3000
+  be_upclocked 11ac 20M K=16 @60.48 GHz MCS4: 14.51:15/45 15.01:15/81 15.51:13/200 16.01:9/200 16.51:52/3000 17.01:38/3000 17.51:16/3000 18.01:8/3000
+  be_upclocked 11ac 20M K=32 @60.48 GHz MCS3: 10.95:15/80 11.45:15/120 11.95:60/1487 12.45:36/3000 12.95:22/3000 13.45:2/200 13.95:1/200 14.45:0/200
+
+== E4. the cap asked again from the equivalent floor of the cap MCS ==
+row                                                cap (table) eq. floor  cap (PER) over its line interval         verdict
+be 11ac 20M IF extender @60.48 GHz                        MCS4    -19.49       MCS4      +2.16 dB [+1.67, +2.79]   holds
+be_upclocked 11ac 20M K=4 IF extender @60.48 GHz          MCS4    -19.13       MCS4      +1.80 dB [+1.26, +2.49]   holds
+be_upclocked 11ac 20M K=8 IF extender @60.48 GHz          MCS4    -19.13       MCS4      +1.80 dB [+1.31, +2.48]   holds
+be_upclocked 11ac 20M K=16 IF extender @60.48 GHz         MCS4    -18.91       MCS4      +1.58 dB [+1.03, +2.43]   holds
+be 11ac 20M K=1 @6 GHz (WiFi 7 chain)                     MCS4    -19.19       MCS4      +1.86 dB [+1.30, +2.66]   holds
+be_upclocked 11ac 20M K=4 @60.48 GHz                      MCS4    -18.91       MCS4      +1.58 dB [+0.91, +2.25]   holds
+be_upclocked 11ac 20M K=8 @60.48 GHz                      MCS4    -18.38       MCS4      +1.05 dB [+0.54, +2.91]   holds
+be_upclocked 11ac 20M K=16 @60.48 GHz                     MCS4    -17.54       MCS4      +0.21 dB [-0.08, +0.66]   on the line
+be_upclocked 11ac 20M K=32 @60.48 GHz                     MCS3    -16.07       MCS3      +2.06 dB [+0.37, +2.81]   holds
+over its line = how far the equivalent floor clears T + margin of the table's cap; its interval takes the measured crossing's interval and the threshold's own (data/spec/per_thresholds.yaml, ci_db) corner to corner.  holds = the whole interval clears the line; on the line = it straddles the line; does not hold = none of it clears.  cap (PER) carries the crossing's interval only.
+
+== E5. the same chains' error, OFDM symbol by OFDM symbol (no noise, at the cap MCS) ==
+row                                                symbols  tones     EVM symbol std if white worst symbol  at 1 % eq. floor  eq-EVM  eq-1 %
+be 11ac 20M IF extender @60.48 GHz                     211     52  -19.73    1.31 dB  0.60 dB       -15.77  -13.88    -19.49   +0.24   -5.61
+be_upclocked 11ac 20M K=4 IF extender @60.48 GHz       211     52  -19.86    1.43 dB  0.60 dB       -15.74  -13.49    -19.13   +0.74   -5.63
+be_upclocked 11ac 20M K=8 IF extender @60.48 GHz       211     52  -20.16    1.49 dB  0.60 dB       -15.78  -13.34    -19.13   +1.04   -5.79
+be_upclocked 11ac 20M K=16 IF extender @60.48 GHz      211     52  -20.39    1.50 dB  0.60 dB       -15.99  -13.60    -18.91   +1.48   -5.31
+be 11ac 20M K=1 @6 GHz (WiFi 7 chain)                  211     52  -19.42    1.20 dB  0.60 dB       -15.77  -14.03    -19.19   +0.23   -5.16
+be_upclocked 11ac 20M K=4 @60.48 GHz                   211     52  -19.41    1.27 dB  0.60 dB       -15.67  -14.02    -18.91   +0.50   -4.89
+be_upclocked 11ac 20M K=8 @60.48 GHz                   211     52  -19.51    1.26 dB  0.60 dB       -15.69  -14.01    -18.38   +1.13   -4.36
+be_upclocked 11ac 20M K=16 @60.48 GHz                  211     52  -19.05    1.21 dB  0.60 dB       -15.41  -13.56    -17.54   +1.51   -3.98
+be_upclocked 11ac 20M K=32 @60.48 GHz                  316     52  -16.49    1.44 dB  0.60 dB       -13.22  -11.99    -16.07   +0.42   -4.07
+400 packets a row.  symbols = OFDM data symbols a packet; EVM = their mean (the floor's reading, at the cap MCS); symbol std = the scatter of one symbol's EVM; if white = that scatter for white noise of the same power; worst symbol = the mean over packets of the worst symbol's error; at 1 % = that worst symbol at the 99th percentile of the packets; eq-EVM, eq-1 % = the equivalent floor less each.
+equivalent floor between the EVM and the mean worst symbol: 9 of 9 rows; equivalent floor less the worst symbol at 1 %: -5.79 … -3.98 dB
+
+== E6. the same reading with the LO phase noise off (the front end's one change) ==
+row                                                    EVM symbol std worst symbol  at 1 %  1 %-EVM   with the phase noise: 1 %-EVM
+be 11ac 20M IF extender @60.48 GHz                  -21.35    1.54 dB       -16.65  -14.84    +6.52                           +5.85
+be_upclocked 11ac 20M K=4 IF extender @60.48 GHz    -21.46    1.51 dB       -16.74  -14.80    +6.65                           +6.37
+be_upclocked 11ac 20M K=8 IF extender @60.48 GHz    -21.55    1.54 dB       -16.71  -14.73    +6.82                           +6.83
+be_upclocked 11ac 20M K=16 IF extender @60.48 GHz   -21.48    1.52 dB       -16.84  -15.06    +6.42                           +6.79
+be 11ac 20M K=1 @6 GHz (WiFi 7 chain)               -20.85    1.35 dB       -16.54  -14.59    +6.26                           +5.39
+be_upclocked 11ac 20M K=4 @60.48 GHz                -20.81    1.30 dB       -16.57  -14.63    +6.18                           +5.39
+be_upclocked 11ac 20M K=8 @60.48 GHz                -20.68    1.25 dB       -16.55  -14.52    +6.16                           +5.50
+be_upclocked 11ac 20M K=16 @60.48 GHz               -19.89    1.15 dB       -16.14  -14.22    +5.67                           +5.49
+be_upclocked 11ac 20M K=32 @60.48 GHz               -16.89    1.47 dB       -13.74  -12.75    +4.13                           +4.50
+worst symbol at 1 % over the EVM: +4.50 … +6.83 dB with the LO phase noise, +4.13 … +6.82 dB without.  Each row is calibrated again on the changed front end; the MCS is section 5's.
+
+== E7. each symbol's error in two parts: one rotation of the whole symbol (the common phase the pilots' estimate left), and the rest ==
+row                                                 common    rest rest std rest: 1 %-mean common in worst   LO off: common    rest rest std rest: 1 %-mean
+be 11ac 20M IF extender @60.48 GHz                  -32.49  -19.97  1.29 dB          +6.04           6.2 %           -37.94  -21.45  1.53 dB          +6.55
+be_upclocked 11ac 20M K=4 IF extender @60.48 GHz    -30.85  -20.23  1.38 dB          +6.31          10.6 %           -37.65  -21.56  1.51 dB          +6.67
+be_upclocked 11ac 20M K=8 IF extender @60.48 GHz    -30.77  -20.56  1.44 dB          +6.61          13.2 %           -37.70  -21.66  1.54 dB          +6.83
+be_upclocked 11ac 20M K=16 IF extender @60.48 GHz   -30.92  -20.79  1.44 dB          +6.53          16.9 %           -37.85  -21.58  1.52 dB          +6.47
+be 11ac 20M K=1 @6 GHz (WiFi 7 chain)               -31.81  -19.68  1.17 dB          +5.51           7.9 %           -36.04  -20.98  1.33 dB          +6.33
+be_upclocked 11ac 20M K=4 @60.48 GHz                -30.53  -19.76  1.22 dB          +5.34          12.6 %           -38.85  -20.88  1.29 dB          +6.10
+be_upclocked 11ac 20M K=8 @60.48 GHz                -30.48  -19.87  1.22 dB          +5.33          14.4 %           -39.57  -20.74  1.25 dB          +6.08
+be_upclocked 11ac 20M K=16 @60.48 GHz               -29.72  -19.44  1.12 dB          +4.89          17.5 %           -37.55  -19.96  1.14 dB          +5.62
+be_upclocked 11ac 20M K=32 @60.48 GHz               -27.62  -16.84  1.45 dB          +4.08          19.8 %           -34.21  -16.97  1.48 dB          +4.09
+common, rest = the two parts' mean power (dB; they add up to section 5's EVM); rest std = the scatter of one symbol's rest; rest: 1 %-mean = the worst symbol's rest at the 99th percentile of the packets over the rest's mean; common in worst = the common part's share of the error in the packets' worst symbols.
+the rest's tail over its mean: +4.08 … +6.61 dB with the LO phase noise, +4.09 … +6.83 dB without; the common part in the worst symbols: 6.2 … 19.8 %
+
+equivalent floor - EVM floor: at the cap MCS +0.30 … +1.76 dB; at the MCS above —
+verdicts: holds: 8; on the line: 1; does not hold: 0; no crossing: 0
+
+######## part F: the two 802.11ay rows, chains as built (the uncalibrated column), flat channel ########
+
+== F1. what is checked ==
+the table's decoder cap of each 802.11ay row on the chains as built (example 04 §1b: dec cap, raw): the fastest MCS whose floor, at the points its tones or chips carry, sits 3 dB (assumed.decoder_cap_margin_db [assumed]) under the noise its measured threshold tolerates (data/spec/ay_per_thresholds.yaml)
+the check: a 4096-byte PSDU in whole codewords, the packet those thresholds were measured with (ay.coding.sweep_packet); down the ladder from the cap by rate, 8 MCS deep, 400 packets with no noise each, on the table's front end and with its LO phase noise off; the first 3 MCS with fewer packet errors than the target are swept
+
+== F2. coded PSDUs with no noise, down the ladder from the table's cap ==
+row                                   MCS modulation    rate    Mb/s      T   floor over its line    errors EVM here   LO off: errors     EVM
+ay_ofdm EDMG channel 2 @60.48 GHz       6 DCM QPSK       1/2    1459   3.32   -7.45      +1.13 dB     0/400    -7.50            0/400   -7.58
+ay_ofdm EDMG channel 2 @60.48 GHz       5 DCM BPSK       7/8    1277   4.91   -7.52      -0.39 dB     0/400    -7.50            0/400   -7.57
+ay_ofdm EDMG channel 2 @60.48 GHz       4 DCM BPSK     13/16    1185   4.21   -7.52      +0.31 dB     0/400    -7.50            0/400   -7.58
+ay_ofdm EDMG channel 2 @60.48 GHz       3 DCM BPSK       3/4    1094   3.01   -7.52      +1.51 dB     0/400    -7.50            0/400   -7.58
+ay_ofdm EDMG channel 2 @60.48 GHz       2 DCM BPSK       5/8     912   1.78   -7.52      +2.74 dB     0/400    -7.50            0/400   -7.58
+ay_ofdm EDMG channel 2 @60.48 GHz       1 DCM BPSK       1/2     729   0.46   -7.52      +4.06 dB     0/400    -7.50            0/400   -7.58
+ay_sc EDMG channel 2 @60.48 GHz         8 π/2-QPSK       5/8    1925   4.44   -8.14      +0.70 dB     0/400    -8.16            0/400   -8.22
+ay_sc EDMG channel 2 @60.48 GHz         7 π/2-QPSK       1/2    1540   3.03   -8.14      +2.11 dB     0/400    -8.15            0/400   -8.21
+ay_sc EDMG channel 2 @60.48 GHz         6 π/2-BPSK       7/8    1348   4.75   -8.23      +0.48 dB     0/400    -8.26            0/400   -8.32
+ay_sc EDMG channel 2 @60.48 GHz         5 π/2-BPSK     13/16    1251   4.02   -8.23      +1.21 dB     0/400    -8.26            0/400   -8.32
+ay_sc EDMG channel 2 @60.48 GHz         4 π/2-BPSK       3/4    1155   2.81   -8.23      +2.42 dB     0/400    -8.26            0/400   -8.32
+ay_sc EDMG channel 2 @60.48 GHz         3 π/2-BPSK       5/8     962   1.46   -8.23      +3.77 dB     0/400    -8.26            0/400   -8.32
+ay_sc EDMG channel 2 @60.48 GHz         2 π/2-BPSK       1/2     770   0.12   -8.23      +5.11 dB     0/400    -8.26            0/400   -8.32
+ay_sc EDMG channel 2 @60.48 GHz         1 π/2-BPSK       1/2     385  -1.23   -8.23      +6.46 dB     0/400    -8.36            0/400   -8.44
+floor = the table's, at the points this MCS's tones / chips carry (one short packet); over its line = how far it is under T + margin; errors = packets lost with no noise at all; EVM here = the mean EVM of these 4096-byte packets.  The first row of each block is the table's cap.
+
+ay_sc EDMG channel 2 @60.48 GHz MCS8, no noise: where in the block the error sits (40 packets, 2400 blocks of 448 data symbols; a codeword rides on 336)
+front end                EVM   by eighth of the block, guard to guard                       one codeword's symbols:  median     p99   worst  p99 − EVM
+the table's            -8.16    -8.22  -8.18  -8.11  -8.08  -8.10  -8.15  -8.20  -8.24                           -8.13   -7.43   -7.20    +0.74 dB
+LO phase noise off     -8.22    -8.27  -8.24  -8.19  -8.18  -8.17  -8.21  -8.25  -8.28                           -8.21   -7.46   -7.27    +0.76 dB
+the receiver follows the phase with a straight line between the two guard intervals of a block (assumed.ay_receiver [assumed]: sc_phase); what the LO's phase does inside the block stays on the data.  The floor the table reads is the EVM column; a codeword is decoded on its own run of symbols, and a packet is lost with its worst codeword.
+
+== F3. the sweeps ==
+row                                   MCS      T predicted  measured interval         eq. floor over its line interval         verdict
+ay_ofdm EDMG channel 2 @60.48 GHz       6   3.32      5.44      5.71 [5.65, 5.79]         -7.05      +0.73 dB [+0.55, +0.91]   holds
+ay_ofdm EDMG channel 2 @60.48 GHz       5   4.91      8.36      8.38 [8.27, 8.47]         -7.51      -0.40 dB [-0.53, -0.26]   does not hold
+ay_ofdm EDMG channel 2 @60.48 GHz       4   4.21      6.94      7.24 [7.13, 7.41]         -7.21      -0.00 dB [-0.22, +0.18]   on the line
+ay_sc EDMG channel 2 @60.48 GHz         8   4.44      6.85      9.28 [9.12, 9.93]         -6.17      -1.27 dB [-1.58, -1.16]   does not hold
+ay_sc EDMG channel 2 @60.48 GHz         7   3.03      4.63      6.06 [5.99, 6.14]         -6.02      -0.01 dB [-0.13, +0.11]   on the line
+ay_sc EDMG channel 2 @60.48 GHz         6   4.75      7.34      7.75 [7.66, 7.86]         -7.77      +0.02 dB [-0.15, +0.19]   on the line
+points (SNR:errors/packets):
+  ay_ofdm EDMG channel 2 @60.48 GHz MCS6: 3.94:15/15 4.44:15/15 4.94:15/39 5.44:60/1466 5.94:9/3000 6.44:0/200
+  ay_ofdm EDMG channel 2 @60.48 GHz MCS5: 6.86:15/21 7.36:15/79 7.86:60/1415 8.36:32/3000 8.86:6/3000 9.36:0/200
+  ay_ofdm EDMG channel 2 @60.48 GHz MCS4: 5.44:15/19 5.94:15/34 6.44:15/123 6.94:58/3000 7.44:19/3000 7.94:1/200 8.44:0/200
+  ay_sc EDMG channel 2 @60.48 GHz MCS8: 5.35:15/15 5.85:15/15 6.35:15/15 6.85:15/15 7.35:15/21 7.85:15/58 8.35:15/111 8.85:57/3000 9.35:27/3000 9.85:1/200 10.35:0/200
+  ay_sc EDMG channel 2 @60.48 GHz MCS7: 3.13:15/15 3.63:15/15 4.13:15/15 4.63:15/15 5.13:15/36 5.63:60/688 6.13:21/3000 6.63:0/200
+  ay_sc EDMG channel 2 @60.48 GHz MCS6: 5.84:15/15 6.34:15/24 6.84:15/82 7.34:60/1397 7.84:22/3000 8.34:0/200
+
+== F4. the table's cap, and the fastest MCS the packet error rate carries ==
+ay_ofdm EDMG channel 2 @60.48 GHz: the table's cap MCS6 — holds; by PER: MCS6
+ay_sc EDMG channel 2 @60.48 GHz: the table's cap MCS8 — does not hold; by PER: MCS7
+by PER = the fastest swept MCS whose own line the equivalent floor clears or straddles (measured at that MCS; the be rows' 'cap (PER)' is the cap MCS's equivalent floor asked again).  error floor = the chain loses that MCS's packets with no noise: no sweep can cross.
+
+######## verdicts ########
+A. the 11ac rows, calibrated chains, flat channel: holds: 9; no cap to check: be_upclocked 11ac 20M K=1 @60.48 GHz
+B. the two 802.11ay rows, the table's ay calibration, flat channel: does not hold: 1; error floor: 1
+C. the 11be rows, calibrated chains, the preset channel: does not hold: 9
+D. the 11be rows, chains as built (the uncalibrated column), flat channel: holds: 7; does not hold: 1; on the line: 1
+E. the 11ac rows, chains as built (the uncalibrated column), flat channel: holds: 8; on the line: 1; no cap to check: be_upclocked 11ac 20M K=1 @60.48 GHz
+F. the two 802.11ay rows, chains as built (the uncalibrated column), flat channel: holds: 1; does not hold: 1
+
+[~s]
