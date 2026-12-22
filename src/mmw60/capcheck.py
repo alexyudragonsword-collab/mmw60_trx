@@ -7,7 +7,7 @@ EVM reading: the chain's floor, measured on a flat channel with no noise, is
 taken as one more noise term against the ideal-chain thresholds
 (``frontend.grid.decoder_cap``).  On these chains most of that floor is PA
 distortion, which is neither white across the tones nor the same from symbol
-to symbol, and the cap of every 802.11be row sits 0.3-0.9 dB over an MCS
+to symbol, and the cap of every 802.11be row sits 0.3-1.2 dB over an MCS
 line.  Example 05 checks the same rule by packet error rate on the *raw*
 chain; nothing had run a coded packet on a calibrated one.
 
@@ -26,7 +26,11 @@ EVM reading misses for the decoder.
 
 Beside it, the same chain's error is read symbol by symbol (``symbol_spread``):
 an EVM is a mean over a packet's OFDM symbols, an LDPC codeword lives inside
-about one of them, and a packet is lost with its worst codeword.
+about one of them, and a packet is lost with its worst codeword.  The reading
+that goes with a packet error rate of 1e-2 is the worst symbol of the packet
+at the 99th percentile; it is taken twice, on the table's front end and on
+the same front end with the LO phase noise off (``lo_off``): what of that
+tail is the phase noise's, row by row.
 
 The sweep runs on a flat channel, so what it checks is the cap *without* the
 channel's tail beyond the guard interval (``dec_mcs_cal_td_flat``); the two
@@ -37,6 +41,7 @@ from __future__ import annotations
 
 import dataclasses as dc
 import math
+from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 
@@ -59,8 +64,9 @@ QUICK_GRID_DB = (-1.0, 1.0, 3.0)
 #: packets / packet errors a grid point stops at, then the two points bracketing the target run on
 PACKETS, ERRORS = 200, 15
 REFINE_ERRORS, REFINE_MAX_PACKETS = 60, 3000
-#: noise-free packets the symbol-by-symbol reading takes per row
-SPREAD_PACKETS = 40
+#: noise-free packets the symbol-by-symbol reading takes per row: its tail figure is the packet at
+#: the 99th percentile, the fourth worst of these
+SPREAD_PACKETS = 400
 #: the standard whose rows are checked (the rows whose cap sits within a dB of a line)
 STANDARD = "11be"
 
@@ -69,6 +75,11 @@ def reference_config() -> Mmw60Config:
     """The config the table's shared front end is built from (example 04; the interface's
     ``guiutil.reference_config`` at the preset carrier — a test holds the two together)."""
     return zero_if_60ghz(k=8)
+
+
+def lo_off(cfg: Mmw60Config) -> Mmw60Config:
+    """``cfg`` with the LO phase noise off and nothing else changed: the diagnostic front end."""
+    return dc.replace(cfg, lo=dc.replace(cfg.lo, phase_noise=dc.replace(cfg.lo.phase_noise, apply="off")))
 
 
 def required_snr_db(threshold_db: float, floor_db: float) -> float | None:
@@ -94,7 +105,8 @@ def symbol_spread(sim, n_packets: int = SPREAD_PACKETS) -> dict:
     (the reading the table's floor is, at this link's MCS); ``symbol_std_db`` how far one symbol's
     EVM scatters round it; ``white_std_db`` what that scatter would be were the error white noise
     of the same power (each symbol averages its data tones); ``worst_symbol_db`` the mean over
-    packets of the worst symbol's error power."""
+    packets of the worst symbol's error power, ``worst_symbol_p99_db`` that worst symbol at the
+    99th percentile of the packets (the packet a packet error rate of 1e-2 is decided on)."""
     if sim.cfg.rx.genie_csi:
         raise ValueError("symbol_spread reads the link's own channel estimate")
     rng = np.random.default_rng(sim.cfg.seed)
@@ -115,7 +127,36 @@ def symbol_spread(sim, n_packets: int = SPREAD_PACKETS) -> dict:
     return {"packets": int(n_packets), "symbols_per_packet": int(per_symbol[0].size), "data_tones": tones,
             "evm_db": db(np.mean(per_packet)), "symbol_std_db": float(np.std(10 * np.log10(every))),
             "white_std_db": float(10 / math.log(10) / math.sqrt(tones)),
-            "worst_symbol_db": db(np.mean(worst)), "symbol_max_db": db(every.max()), "symbol_min_db": db(every.min())}
+            "worst_symbol_db": db(np.mean(worst)), "worst_symbol_p99_db": db(np.quantile(worst, 0.99)),
+            "symbol_max_db": db(every.max()), "symbol_min_db": db(every.min())}
+
+
+def _spread_job(job: tuple) -> dict:
+    """One row's ``symbol_spread`` on its calibrated chains, from dicts: built where it runs, as a
+    sweep's link is (``sim.curves._run``)."""
+    cfg, fe_cfg, n_packets = job
+    sim = compare.calibrated_link(Mmw60Config.from_dict(cfg), Frontend60.from_config(Mmw60Config.from_dict(fe_cfg)))
+    return symbol_spread(sim, n_packets)
+
+
+def spreads(rows: list[dict], sch: list, fe_cfg: Mmw60Config, n_packets: int = SPREAD_PACKETS,
+            jobs: int = 1) -> None:
+    """Each row's error symbol by symbol at its cap MCS, into the row: ``spread`` on the front end
+    ``fe_cfg`` builds, ``spread_lo_off`` on the same one with the LO phase noise off (None where
+    ``fe_cfg`` has none to switch off)."""
+    by_label = {s.label: s for s in sch}
+    names = [("spread", fe_cfg)] + ([("spread_lo_off", lo_off(fe_cfg))] if fe_cfg.lo.phase_noise.enabled else [])
+    todo = [(r, name, (_with_mcs(by_label[r["label"]].cfg, r["cap"]).to_dict(), cfg.to_dict(), int(n_packets)))
+            for r in rows for name, cfg in names]
+    for r in rows:
+        r["spread_lo_off"] = None
+    if jobs > 1:
+        with ProcessPoolExecutor(max_workers=jobs) as pool:
+            done = list(pool.map(_spread_job, [t[2] for t in todo]))
+    else:
+        done = [_spread_job(t[2]) for t in todo]
+    for (r, name, _), sp in zip(todo, done):
+        r[name] = sp
 
 
 def schemes(standard: str = STANDARD) -> list:
@@ -151,13 +192,11 @@ def _check(standard: str, bandwidth_hz: float, mcs: int, floor_db: float) -> dic
             "predicted_snr_db": required_snr_db(t, floor_db)}
 
 
-def table_rows(sch: list, fe: Frontend60, progress=None, spread_packets: int = SPREAD_PACKETS) -> list[dict]:
+def table_rows(sch: list, fe: Frontend60, progress=None) -> list[dict]:
     """What the comparison table says of each row (``compare.build`` on the same instance): the
-    calibrated floor, the cap from it with and without the channel's tail, the sweeps the check
-    will run, and the row's error symbol by symbol at the cap MCS (``symbol_spread``).  Rows
-    without a calibrated cap are left out."""
+    calibrated floor, the cap from it with and without the channel's tail, and the sweeps the
+    check will run.  Rows without a calibrated cap are left out."""
     rep = compare.build(sch, fe, progress=progress)
-    by_label = {s.label: s for s in sch}
     m = float(spec.value("assumed.decoder_cap_margin_db"))
     out = []
     for r in rep["rows"]:
@@ -175,8 +214,6 @@ def table_rows(sch: list, fe: Frontend60, progress=None, spread_packets: int = S
                     "cap_with_tail_range": list(r["dec_mcs_cal_td_range"]),
                     # how far the measured floor is over the cap's own line (positive = the cap holds)
                     "margin_db": float(-floor - (checks[0]["threshold_db"] + m)), "cap_margin_rule_db": m,
-                    "spread": symbol_spread(compare.calibrated_link(_with_mcs(by_label[r["label"]].cfg, cap), fe),
-                                            spread_packets),
                     "checks": checks})
     return out
 
@@ -227,7 +264,8 @@ def header(fe: Frontend60, fe_cfg: Mmw60Config, quick: bool) -> dict:
             "cap_margin_db": float(spec.value("assumed.decoder_cap_margin_db")),
             "floor_packets": compare.cal_td_packets(), "spread_packets": 4 if quick else SPREAD_PACKETS,
             "frontend": {"pa": d["pa"], "obo_db": d["obo_db"], "obo_reference": d["obo_reference"],
-                         "pout_dbm": d["pout_dbm"], "lo_ipn_dbc": d["lo_ipn_dbc"]},
+                         "pout_dbm": d["pout_dbm"], "lo_ipn_dbc": d["lo_ipn_dbc"],
+                         "lo_phase_noise": bool(fe_cfg.lo.phase_noise.enabled)},
             "frontend_from": {"topology": fe_cfg.topology, "k": int(fe_cfg.upclock_k),
                               "carrier_hz": float(fe_cfg.carrier_hz)}}
 
@@ -237,7 +275,8 @@ def build(sch: list | None = None, fe_cfg: Mmw60Config | None = None, quick: boo
     """The report: ``{"header": ..., "rows": [...]}``, JSON-safe.  ``progress(section, value)`` is
     called as each part is ready; ``labels`` picks rows by label; ``quick`` cuts every sweep to
     three thin points (the numbers then mean nothing); ``cache_dir`` keeps finished sweeps
-    (``sim.curves.run_curves``)."""
+    (``sim.curves.run_curves``).  ``fe_cfg`` other than the table's (``lo_off`` of it, say) checks
+    the rule on that front end: the rows' floors and caps are then that front end's own."""
     say = progress if progress is not None else (lambda section, value: None)
     fe_cfg = reference_config() if fe_cfg is None else fe_cfg
     fe = Frontend60.from_config(fe_cfg)
@@ -246,8 +285,9 @@ def build(sch: list | None = None, fe_cfg: Mmw60Config | None = None, quick: boo
         sch = [s for s in sch if s.label in labels]
     rep = {"header": header(fe, fe_cfg, quick), "rows": []}
     say("header", rep["header"])
-    rows = table_rows(sch, fe, spread_packets=4 if quick else SPREAD_PACKETS)
+    rows = table_rows(sch, fe)
     say("table", rows)
+    spreads(rows, sch, fe_cfg, 4 if quick else SPREAD_PACKETS, jobs)
     specs = curve_specs(rows, sch, fe_cfg, quick)
     res = run_curves(specs, TARGET, jobs, log=lambda line: say("curve", line), cache_dir=cache_dir)
     got = {(r["tags"]["label"], r["tags"]["mcs"]): r for r in res}
@@ -272,10 +312,19 @@ def summary(rep: dict) -> dict:
     between = [r["label"] for r in rep["rows"]
                if r.get("floor_eq_db") is not None and r.get("spread")
                and r["spread"]["evm_db"] <= r["floor_eq_db"] <= r["spread"]["worst_symbol_db"]]
+    span = lambda v: None if not v else [float(min(v)), float(max(v))]       # noqa: E731
+    # the tail of the symbol-by-symbol reading over its mean, with the LO phase noise and without;
+    # and where the equivalent floor sits against that tail
+    tail = {name: [r[name]["worst_symbol_p99_db"] - r[name]["evm_db"] for r in rep["rows"] if r.get(name)]
+            for name in ("spread", "spread_lo_off")}
+    under = [r["floor_eq_db"] - r["spread"]["worst_symbol_p99_db"] for r in rep["rows"]
+             if r.get("floor_eq_db") is not None and r.get("spread")]
     return {"verdicts": out, "between_mean_and_worst_symbol": between,
-            "floor_gap_db": {k: (None if not v else [float(min(v)), float(max(v))]) for k, v in gaps.items()}}
+            "floor_gap_db": {k: span(v) for k, v in gaps.items()},
+            "tail_over_evm_db": {"lo_on": span(tail["spread"]), "lo_off": span(tail["spread_lo_off"])},
+            "floor_eq_minus_tail_db": span(under)}
 
 
 __all__ = ["TARGET", "GRID_DB", "QUICK_GRID_DB", "PACKETS", "ERRORS", "REFINE_ERRORS", "REFINE_MAX_PACKETS",
-           "STANDARD", "SPREAD_PACKETS", "symbol_spread", "reference_config", "required_snr_db",
+           "STANDARD", "SPREAD_PACKETS", "symbol_spread", "spreads", "reference_config", "lo_off", "required_snr_db",
            "equivalent_floor_db", "schemes", "curve_specs", "table_rows", "header", "build", "summary"]

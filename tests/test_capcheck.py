@@ -175,6 +175,52 @@ def test_symbol_spread_reads_the_links_own_packets(fe):
     assert sp["symbol_std_db"] > 2.5 * sp["white_std_db"]
     assert sp["symbol_min_db"] < sp["evm_db"] < sp["worst_symbol_db"] < sp["symbol_max_db"]
     assert 0.4 < sp["worst_symbol_db"] - sp["evm_db"] < 1.2                  # measured 0.75 (40 packets)
+    # the tail figure is a packet's worst symbol, taken over the packets: between their mean and the worst of all
+    assert sp["worst_symbol_db"] < sp["worst_symbol_p99_db"] <= sp["symbol_max_db"]
+
+
+def test_lo_off_changes_the_phase_noise_and_nothing_else():
+    ref = capcheck.reference_config()
+    off = capcheck.lo_off(ref)
+    assert ref.lo.phase_noise.enabled and not off.lo.phase_noise.enabled
+    assert dc.replace(off, lo=ref.lo) == ref and dc.replace(off.lo, phase_noise=ref.lo.phase_noise) == ref.lo
+    # and it reaches the chains the packets run on
+    s = _row(4)
+    assert compare.calibrated_link(s.cfg, Frontend60.from_config(ref)).tx.params.lo.enabled
+    assert not compare.calibrated_link(s.cfg, Frontend60.from_config(off)).tx.params.lo.enabled
+
+
+def test_spreads_fills_each_row_on_both_front_ends(fe):
+    s = _row(4)
+    ref = capcheck.reference_config()
+    rows = [{"label": s.label, "cap": 6}]
+    capcheck.spreads(rows, [s], ref, 3)
+    cfg6 = dc.replace(s.cfg, phy=dc.replace(s.cfg.phy, mcs=6))
+    assert rows[0]["spread"] == capcheck.symbol_spread(compare.calibrated_link(cfg6, fe), 3)
+    off = Frontend60.from_config(capcheck.lo_off(ref))
+    assert rows[0]["spread_lo_off"] == capcheck.symbol_spread(compare.calibrated_link(cfg6, off), 3)
+    assert rows[0]["spread_lo_off"]["evm_db"] < rows[0]["spread"]["evm_db"] - 1.0      # measured -22.2 against -20.3
+    # worker processes read what the serial path reads
+    again = [{"label": s.label, "cap": 6}]
+    capcheck.spreads(again, [s], ref, 3, jobs=2)
+    assert again == rows
+    # a front end with no phase noise has nothing to switch off
+    bare = [{"label": s.label, "cap": 6}]
+    capcheck.spreads(bare, [s], capcheck.lo_off(ref), 3)
+    assert bare[0]["spread_lo_off"] is None and bare[0]["spread"] == rows[0]["spread_lo_off"]
+
+
+@pytest.mark.slow
+def test_the_symbol_scatter_grows_with_k_only_through_the_phase_noise():
+    # example 17 §5 / §6 at 40 packets: with the LO phase noise the scatter of one symbol's EVM is 0.55 dB at
+    # K = 4 and 0.70 dB at K = 32; without it 0.47 and 0.46 dB
+    ref = capcheck.reference_config()
+    rows = [{"label": _row(k).label, "cap": 6} for k in (4, 32)]
+    capcheck.spreads(rows, [_row(4), _row(32)], ref, 40)
+    on = [r["spread"]["symbol_std_db"] for r in rows]
+    off = [r["spread_lo_off"]["symbol_std_db"] for r in rows]
+    assert on[1] - on[0] > 0.08 and abs(off[1] - off[0]) < 0.05
+    assert on[1] - off[1] > 0.15
 
 
 def test_symbol_spread_of_white_noise_is_the_white_figure():
@@ -239,6 +285,15 @@ def test_summary_counts_every_row_once():
     assert s["verdicts"]["holds"] == ["r"] and s["verdicts"]["no crossing"] == ["r"]
     assert s["floor_gap_db"]["cap"] == [pytest.approx(-0.26), pytest.approx(-0.26)]
     assert s["floor_gap_db"]["above"] is None
+    # rows without the symbol-by-symbol reading leave its lines empty
+    assert s["tail_over_evm_db"] == {"lo_on": None, "lo_off": None} and s["floor_eq_minus_tail_db"] is None
+    a["spread"] = {"evm_db": -20.3, "worst_symbol_db": -19.6, "worst_symbol_p99_db": -18.5}
+    a["spread_lo_off"] = {"evm_db": -22.1, "worst_symbol_db": -21.5, "worst_symbol_p99_db": -20.6}
+    s = capcheck.summary({"rows": [a, b]})
+    assert s["tail_over_evm_db"]["lo_on"] == [pytest.approx(1.8)] * 2
+    assert s["tail_over_evm_db"]["lo_off"] == [pytest.approx(1.5)] * 2
+    assert s["floor_eq_minus_tail_db"] == [pytest.approx(-20.6 + 18.5)] * 2
+    assert s["between_mean_and_worst_symbol"] == []                           # -20.6 is under the mean, -20.3
 
 
 # ---- the whole thing, thin ----------------------------------------------------------------------
@@ -256,3 +311,6 @@ def test_build_quick_runs_one_row_end_to_end_and_is_json_safe():
     assert r["margin_db"] == pytest.approx(-r["floor_db"] - (16.63 + 3.0)) and 0 < r["margin_db"] < 1.5
     assert math.isclose(r["checks"][0]["predicted_snr_db"], decoder_cap(r["floor_db"], "11be", BW)["required_snr_db"])
     assert copy.deepcopy(rep["header"])["quick"] is True
+    assert rep["header"]["frontend"]["lo_phase_noise"] is True
+    assert r["spread"]["packets"] == r["spread_lo_off"]["packets"] == 4
+    assert r["spread_lo_off"]["evm_db"] < r["spread"]["evm_db"]

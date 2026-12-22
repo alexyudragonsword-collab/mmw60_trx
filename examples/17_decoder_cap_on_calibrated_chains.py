@@ -3,7 +3,7 @@
 The comparison table's decoder cap on a calibrated chain (example 04 §4b,
 right of the bar) is read off an EVM: the chain's floor, measured on a flat
 channel with no noise, is taken as one more noise term against the
-ideal-chain thresholds.  Every 802.11be row lands on MCS6, 0.3-0.9 dB over
+ideal-chain thresholds.  Every 802.11be row lands on MCS6, 0.3-1.2 dB over
 that MCS's line — and most of that floor is PA distortion, not Gaussian
 noise.  Example 05 checks the rule by PER on the raw chain; this example
 runs coded packets on the calibrated ones.
@@ -22,7 +22,10 @@ preset back-off, no DPD; topology A's chip as built), flat channel.
 4. the cap asked again from the equivalent floor, with the interval of the
    measured crossing carried through;
 5. the same chains' error read OFDM symbol by OFDM symbol: an EVM is a mean
-   over a packet's symbols, a codeword lives inside about one of them.
+   over a packet's symbols, a codeword lives inside about one of them; the
+   worst symbol of the packet at the 99th percentile beside the equivalent
+   floor;
+6. that reading again with the LO phase noise off.
 
 The sweeps run on a flat channel: what they check is the cap without the
 channel's tail beyond the guard interval.  The rows where that tail moves
@@ -32,6 +35,13 @@ The computation is ``mmw60.capcheck.build``; this file names the preset and
 prints.
 
     python examples/17_decoder_cap_on_calibrated_chains.py [--quick] [--jobs N] [--cache DIR] [--json FILE]
+                                                         [--lo-off] [--rows TEXT ...]
+
+``--lo-off`` runs the whole check on the diagnostic front end (the table's with
+the LO phase noise off: floors and caps are then that front end's own, not
+the table's); ``--rows`` keeps the rows whose label contains one of the texts.
+Full size takes about an hour and a half on four cores (``--jobs 4``, the
+default where there are four); ``--cache`` lets a stopped run resume.
 """
 from __future__ import annotations
 
@@ -63,16 +73,23 @@ def _iv(ci, none="—"):
     return f"[{ci[0]:.2f}, {ci[1]:.2f}]"
 
 
+def _span(v, none="—"):
+    return none if v is None else f"{v[0]:+.2f} … {v[1]:+.2f} dB"
+
+
 def print_header(h: dict, quick: bool) -> None:
     fe, src = h["frontend"], h["frontend_from"]
+    which = ("table's front end" if fe["lo_phase_noise"] else
+             "table's front end with the LO PHASE NOISE OFF — a diagnostic, not the table's rows")
     print(f"mmw60 {__version__}; {'QUICK' if quick else 'full'}; the comparison table's {h['standard']} rows on the "
-          f"table's front end (built from the {src['topology']} K = {src['k']} preset at "
+          f"{which} (built from the {src['topology']} K = {src['k']} preset at "
           f"{src['carrier_hz'] / 1e9:.2f} GHz, as example 04 builds it)")
     print("[spec] = read in the original, quoted in data/spec; [survey, unverified] = read from a search snippet "
           "only; [assumed] = this library's choice; [derived] = computed from entries")
     print("\n== 1. what is checked ==")
     print(f"front end (one instance for every row): PA {fe['pa']}, back-off {fe['obo_db']:g} dB from "
-          f"{fe['obo_reference']}, Pout {fe['pout_dbm']:.1f} dBm; LO IPN {fe['lo_ipn_dbc']:.1f} dBc")
+          f"{fe['obo_reference']}, Pout {fe['pout_dbm']:.1f} dBm; "
+          + (f"LO IPN {fe['lo_ipn_dbc']:.1f} dBc" if fe["lo_phase_noise"] else "LO phase noise off"))
     print(f"the rule (frontend/grid.py::decoder_cap): the highest MCS whose ideal-chain threshold T "
           f"(data/spec/per_thresholds.yaml, PER {h['target_per']:g}) the floor clears by "
           f"{h['cap_margin_db']:g} dB ({tag('assumed.decoder_cap_margin_db')}); the SNR it then needs is "
@@ -143,19 +160,34 @@ def print_rows(rows: list[dict]) -> None:
           "straddles the cap's line; does not hold = the whole interval is under it.")
     print("\n== 5. the same chains' error, OFDM symbol by OFDM symbol (no noise, at the cap MCS) ==")
     print(f"{'row':<50} {'symbols':>7} {'tones':>6} {'EVM':>7} {'symbol std':>10} {'if white':>8} {'worst symbol':>12} "
-          f"{'eq. floor':>9}")
+          f"{'at 1 %':>7} {'eq. floor':>9} {'eq-EVM':>7} {'eq-1 %':>7}")
     for r in rows:
-        sp = r["spread"]
+        sp, eq = r["spread"], r["floor_eq_db"]
         print(f"{r['label']:<50} {sp['symbols_per_packet']:>7} {sp['data_tones']:>6} {sp['evm_db']:7.2f} "
               f"{sp['symbol_std_db']:7.2f} dB {sp['white_std_db']:5.2f} dB {sp['worst_symbol_db']:12.2f} "
-              f"{_f(r['floor_eq_db'], '{:.2f}', '—'):>9}")
+              f"{sp['worst_symbol_p99_db']:7.2f} {_f(eq, '{:.2f}', '—'):>9} "
+              f"{_f(None if eq is None else eq - sp['evm_db'], '{:+.2f}', '—'):>7} "
+              f"{_f(None if eq is None else eq - sp['worst_symbol_p99_db'], '{:+.2f}', '—'):>7}")
     print(f"{rows[0]['spread']['packets']} packets a row.  symbols = OFDM data symbols a packet; EVM = their mean (the "
           "floor's reading, at the cap MCS); symbol std = the scatter of one symbol's EVM; if white = that scatter for "
-          "white noise of the same power; worst symbol = the mean over packets of the worst symbol's error.")
+          "white noise of the same power; worst symbol = the mean over packets of the worst symbol's error; at 1 % = "
+          "that worst symbol at the 99th percentile of the packets; eq-EVM, eq-1 % = the equivalent floor less each.")
     s = capcheck.summary({"rows": rows})
     g = s["floor_gap_db"]
-    print(f"equivalent floor between the EVM and the worst symbol: {len(s['between_mean_and_worst_symbol'])} of "
-          f"{len(rows)} rows")
+    print(f"equivalent floor between the EVM and the mean worst symbol: {len(s['between_mean_and_worst_symbol'])} of "
+          f"{len(rows)} rows; equivalent floor less the worst symbol at 1 %: {_span(s['floor_eq_minus_tail_db'])}")
+    if any(r.get("spread_lo_off") for r in rows):
+        print("\n== 6. the same reading with the LO phase noise off (the front end's one change) ==")
+        print(f"{'row':<50} {'EVM':>7} {'symbol std':>10} {'worst symbol':>12} {'at 1 %':>7} {'1 %-EVM':>8}   "
+              f"{'with the phase noise: 1 %-EVM':>29}")
+        for r in rows:
+            sp, on = r["spread_lo_off"], r["spread"]
+            print(f"{r['label']:<50} {sp['evm_db']:7.2f} {sp['symbol_std_db']:7.2f} dB {sp['worst_symbol_db']:12.2f} "
+                  f"{sp['worst_symbol_p99_db']:7.2f} {sp['worst_symbol_p99_db'] - sp['evm_db']:+8.2f}   "
+                  f"{on['worst_symbol_p99_db'] - on['evm_db']:+29.2f}")
+        t = s["tail_over_evm_db"]
+        print(f"worst symbol at 1 % over the EVM: {_span(t['lo_on'])} with the LO phase noise, {_span(t['lo_off'])} "
+              "without.  Each row is calibrated again on the changed front end; the MCS is section 5's.")
     print("\nequivalent floor - EVM floor: "
           + "; ".join(f"at the {'cap MCS' if k == 'cap' else 'MCS above'} "
                       + ("—" if v is None else f"{v[0]:+.2f} … {v[1]:+.2f} dB") for k, v in g.items()))
@@ -188,17 +220,23 @@ def main(argv=None) -> int:
     print(ENGINE_BANNER)
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true")
-    ap.add_argument("--jobs", type=int, default=1)
+    ap.add_argument("--jobs", type=int, default=max(1, min(4, os.cpu_count() or 1)))
     ap.add_argument("--cache", type=Path, default=None, help="keep finished sweeps here (a stopped run resumes)")
     ap.add_argument("--json", type=Path, default=None, help="also write the report here")
+    ap.add_argument("--lo-off", action="store_true",
+                    help="diagnostic: the whole check on the table's front end with the LO phase noise off")
+    ap.add_argument("--rows", nargs="*", default=None, help="keep the rows whose label contains one of these")
     a = ap.parse_args(argv)
     quick = a.quick or os.environ.get("MMW60_SMOKE") == "1"
     t0 = time.time()
     # the table's rows and the table's front end, named here (iron rule 1); quick: two rows
     sch = capcheck.schemes()
     labels = [s.label for s in sch if s.cfg.upclock_k == 4][:2] if quick else None
-    rep = capcheck.build(sch, capcheck.reference_config(), quick=quick, jobs=a.jobs, progress=Printer(quick),
-                         cache_dir=a.cache, labels=labels)
+    if a.rows:
+        labels = [s.label for s in sch if any(t in s.label for t in a.rows)]
+    fe_cfg = capcheck.reference_config()
+    rep = capcheck.build(sch, capcheck.lo_off(fe_cfg) if a.lo_off else fe_cfg, quick=quick, jobs=a.jobs,
+                         progress=Printer(quick), cache_dir=a.cache, labels=labels)
     if a.json is not None:
         a.json.write_text(json.dumps(rep, indent=1, sort_keys=True))
     print(f"\n[{time.time() - t0:.0f}s]")
