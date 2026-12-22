@@ -495,7 +495,8 @@ def test_the_calibrated_chain_as_run_and_the_per_mark_are_drawn_beside_the_looku
     assert page.text_content('#screen-row [data-cap-measured="dec"]') == r["dec_cap_cal_td_display"]
     assert page.get_attribute("#screen-row [data-per-verdict]", "data-per-verdict") == "does not hold"
     assert f"MCS{r['dec_mcs_cal_td_per']}" in page.text_content("#screen-row [data-per-verdict]")
-    assert f"{r['power_dec_cal_td']['pj_per_bit']:.{d['pj_per_bit']}f}" in page.text_content("#screen-row [data-pj-dec-cal-td]")
+    pj = f"{r['power_dec_cal_td']['pj_per_bit']:.{d['pj_per_bit']}f}"
+    assert pj in page.text_content("#screen-row [data-pj-dec-cal-td]")
     points = sum(r[k] is not None for k in ("power", "power_cal", "power_dec", "power_dec_cal", "power_cal_td",
                                             "power_dec_cal_td"))
     text = page.text_content("#screen-row")
