@@ -4,6 +4,7 @@ with the JIT on; and a listed file that decodes — itself, through a fixture, o
 interpreter — fails instead of quietly losing its run with the JIT off.
 
 This file starts other interpreters, so it is never on the list itself."""
+import os
 import re
 import subprocess
 import sys
@@ -20,9 +21,10 @@ TESTS = REPO / "tests"
 LISTED = conftest.kernel_free(conftest.KERNEL_FREE_FILE)
 
 
-def _pytest(*args: str) -> subprocess.CompletedProcess:
+def _pytest(*args: str, no_jit: bool | None = None) -> subprocess.CompletedProcess:
+    env = dict(os.environ) if no_jit is None else dict(os.environ, MMW60_NO_JIT="1" if no_jit else "")
     return subprocess.run([sys.executable, "-m", "pytest", "-o", "addopts=", "-q", "-p", "no:cacheprovider", *args],
-                          cwd=REPO, capture_output=True, text=True, timeout=600)
+                          cwd=REPO, capture_output=True, text=True, timeout=600, env=env)
 
 
 def _collected(*args: str) -> set[str]:
@@ -67,17 +69,24 @@ def _one_listed(tmp_path, name: str) -> str:
     return str(path)
 
 
-@pytest.mark.parametrize("node, told", [
-    ("tests/test_phy.py::test_viterbi_corrects_noise_and_kernels_agree", "decoder calls"),
-    ("tests/test_spec_sources.py::test_grep_counts_every_tag_in_every_table", "processes started"),
-    ("tests/test_capcheck.py::test_the_grid_is_the_stored_checks_grid", "fixture"),
+@pytest.mark.parametrize("node, told, no_jit", [
+    # each of the three kernels' counts: the Viterbi kernel in use with the JIT off (numpy) and with it on
+    # (numba where it is installed, else numpy again), and the LDPC decoder
+    ("tests/test_phy.py::test_data_field_loopback_is_error_free[0]", "decoder calls", True),
+    ("tests/test_phy.py::test_data_field_loopback_is_error_free[0]", "decoder calls", False),
+    ("tests/test_ldpc.py::test_ldpc_ppdu_encoding_process_picks_length_shortening_and_puncturing", "decoder calls",
+     None),
+    ("tests/test_spec_sources.py::test_grep_counts_every_tag_in_every_table", "processes started", None),
+    ("tests/test_diag_a3.py::test_the_receivers_estimates_cost_the_56_tone_base_more", "fixture pn_only decodes",
+     None),
 ])
-def test_a_listed_file_that_decodes_or_starts_a_process_or_leans_on_a_fixture_that_did_fails(tmp_path, node, told):
+def test_a_listed_file_that_decodes_or_starts_a_process_or_leans_on_a_fixture_that_did_fails(tmp_path, node, told,
+                                                                                             no_jit):
     name = node.split("/")[1].split("::")[0]
     assert name not in LISTED
     # as the repository has it, the test passes; listed, the same test fails and says why
-    assert _pytest(node).returncode == 0
-    listed = _pytest(node, "--kernel-free-file", _one_listed(tmp_path, name))
+    assert _pytest(node, no_jit=no_jit).returncode == 0
+    listed = _pytest(node, "--kernel-free-file", _one_listed(tmp_path, name), no_jit=no_jit)
     said = listed.stdout + listed.stderr
     assert listed.returncode == 1 and "is listed in tests/kernel_free.txt" in said and told in said, said[-1500:]
 
@@ -101,9 +110,13 @@ def test_the_tool_lists_a_file_only_when_nothing_in_it_decoded_or_left_the_proce
     text = ci_split.document(files, "off")
     assert [ln for ln in text.splitlines() if not ln.startswith("#")] == ["test_models.py"]
     # a report that does not cover the suite is not written out
-    report = tmp_path / "r.jsonl"
-    report.write_text('{"file": "test_models.py", "test": "t", "seconds": 1, "decoder_calls": 0, "processes": 0, '
-                      '"fixtures": {}}\n', encoding="utf-8")
+    report, later = tmp_path / "r.jsonl", tmp_path / "later.jsonl"
+    line = ('{"file": "test_models.py", "test": "t", "seconds": 1, "decoder_calls": %d, "processes": 0, '
+            '"fixtures": {}}\n')
+    report.write_text(line % 0, encoding="utf-8")
+    later.write_text(line % 2, encoding="utf-8")
+    # several reports read as one: the later reading of a test replaces the earlier
+    assert [r["decoder_calls"] for r in ci_split.read(report, later)] == [2]
     before = conftest.KERNEL_FREE_FILE.read_text(encoding="utf-8")
     assert ci_split.main([str(report), "--write"]) == 1
     assert conftest.KERNEL_FREE_FILE.read_text(encoding="utf-8") == before

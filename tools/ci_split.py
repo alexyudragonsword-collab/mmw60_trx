@@ -9,6 +9,9 @@ every decoder call and every interpreter a test starts; this tool reads what it 
     python tools/ci_split.py report.jsonl          # the table, file by file
     python tools/ci_split.py report.jsonl --write  # and tests/kernel_free.txt
 
+Several reports are read as one (a test in a later report replaces the same test in an earlier one):
+a long run need not be repeated for one new test file.
+
 A file is listed when every one of its tests made no decoder call, started no other interpreter
 (the count cannot follow it there) and used no fixture that did either, and the file's own text does
 not name the JIT.  The report must cover every test file: a file the report has not seen is not
@@ -33,8 +36,14 @@ OUT = TESTS / "kernel_free.txt"
 NAMES_THE_JIT = re.compile(r"numba|NO_JIT")
 
 
-def read(path: Path) -> list[dict]:
-    return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+def read(*paths: Path) -> list[dict]:
+    rows: dict[str, dict] = {}
+    for path in paths:
+        for ln in path.read_text(encoding="utf-8").splitlines():
+            if ln.strip():
+                r = json.loads(ln)
+                rows[r["test"]] = r
+    return list(rows.values())
 
 
 def by_file(rows: list[dict]) -> dict[str, dict]:
@@ -82,11 +91,11 @@ def document(files: dict[str, dict], jit: str) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("report", type=Path)
+    ap.add_argument("report", type=Path, nargs="+")
     ap.add_argument("--jit", choices=("on", "off"), default="off", help="how the report's run had the JIT")
     ap.add_argument("--write", action="store_true", help=f"write {OUT.relative_to(REPO)}")
     a = ap.parse_args(argv)
-    files = by_file(read(a.report))
+    files = by_file(read(*a.report))
     for name in sorted(files, key=lambda n: -files[n]["seconds"]):
         f = files[name]
         print(f"{name:30s} {f['tests']:4d} tests {f['seconds']:8.1f} s  "
