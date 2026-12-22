@@ -76,7 +76,7 @@ measured: 1 dB grid round the prediction, the two points bracketing PER 1e-2 run
   x8  MCS4  measured  13.00 [13.00, 13.32]   threshold 11.25 [11.20, 11.32]
   x8  MCS5  measured  22.45 [22.29, 22.68]   threshold 15.11 [15.06, 15.17]
   x16 MCS3  measured  10.16 [10.07, 10.30]   threshold 7.53 [7.53, 7.67]
-  x16 MCS4  measured  never [28.51, 28.51]   threshold 11.25 [11.20, 11.32]
+  x16 MCS4  measured  never [28.51, 34.50]   threshold 11.25 [11.20, 11.32]
   x32 MCS0  measured   1.27 [1.15, 1.39]     threshold -0.80 [-0.86, -0.72]
   x32 MCS1  measured   6.33 [6.22, 6.48]     threshold 2.25 [2.20, 2.32]
 
