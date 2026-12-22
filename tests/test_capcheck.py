@@ -462,48 +462,64 @@ def test_build_quick_runs_one_row_end_to_end_and_is_json_safe():
 
 
 # ---- the accepted rows as a data-table entry, and the mark the comparison table takes from it ------
-ACCEPTED = REPO / "examples" / "expected" / "17_decoder_cap_on_calibrated_chains.txt"
 KEY = "derived.decoder_cap_per_check"
 
 
-def _section(n: int) -> list[str]:
-    """The table lines of section ``n`` of the accepted output (between its header line and its footnote)."""
-    text = ACCEPTED.read_text(encoding="utf-8").splitlines()
-    start = next(i for i, ln in enumerate(text) if ln.startswith(f"== {n}. "))
-    return text[start + 2:start + 2 + len(capcheck.schemes())]
+#: the entry's rows in order: example 17's 11be rows, then example 18 part A's 11ac rows that have a cap
+ENTRY_PARTS = (("11be", "17_decoder_cap_on_calibrated_chains.txt", ""), ("11ac", "18_decoder_cap_coverage.txt", "A"))
+
+
+def _section(name: str, tag: str, n: int, rows: int) -> list[str]:
+    """The table lines of section ``tag + n`` of an accepted output (after its header line)."""
+    text = (REPO / "examples" / "expected" / name).read_text(encoding="utf-8").splitlines()
+    start = next(i for i, ln in enumerate(text) if ln.startswith(f"== {tag}{n}. "))
+    return text[start + 2:start + 2 + rows]
 
 
 def test_the_entry_is_the_accepted_output_digit_for_digit():
-    """data/spec: derived.decoder_cap_per_check against ``examples/expected/17_…txt``: the floor of
-    section 2 and every column of section 4, as printed."""
+    """data/spec: derived.decoder_cap_per_check against ``examples/expected/17_…txt`` (the 11be rows)
+    and part A of ``18_…txt`` (the 11ac rows): the floor of section 2 and every column of section 4,
+    as printed."""
     e = spec.survey(KEY)
     v = e.value
-    assert e.source == "derived" and ACCEPTED.name in e.cite and KEY == compare.PER_CHECK_KEY
-    labels = [s.label for s in capcheck.schemes()]
-    assert v["label"] == labels and all(len(v[k]) == 9 for k in v if k != "margin_db")
-    for i, (two, four) in enumerate(zip(_section(2), _section(4))):
-        assert two.startswith(labels[i] + " ") and four.startswith(labels[i] + " ")
-        f2, f4 = two[50:].split(), four[50:].split()
-        assert f2[0] in ("run_cal_at", "chip_as_built")
-        assert (float(f2[1]), f2[2]) == (v["floor_db"][i], f"MCS{v['cap'][i]}")
-        # cap (table), eq. floor, cap (PER), over its line "+0.22 dB", interval "[+0.07, +0.39]", verdict
-        assert f4[0] == f"MCS{v['cap'][i]}" and float(f4[1]) == v["floor_eq_db"][i]
-        assert f4[2] == f"MCS{v['cap_per'][i]}"
-        assert (float(f4[3]), f4[4]) == (v["over_line_db"][i], "dB")
-        assert float(f4[5].strip("[,")) == v["over_line_low_db"][i]
-        assert float(f4[6].strip("]")) == v["over_line_high_db"][i]
-        assert " ".join(f4[7:]) == v["verdict"][i]
-    assert [v["verdict"].count(k) for k in ("holds", "on the line", "does not hold")] == [4, 1, 4]
+    assert e.source == "derived" and KEY == compare.PER_CHECK_KEY
+    assert all(name in e.cite for _, name, _ in ENTRY_PARTS)
+    assert all(len(v[k]) == 18 for k in v if k != "margin_db") and len(set(v["label"])) == 18
+    i = 0
+    for std, name, tag in ENTRY_PARTS:
+        labels = [lab for lab in (s.label for s in capcheck.schemes(std)) if lab in v["label"]]
+        # every row of the standard that has a cap is there; the one 11ac row without is not
+        absent = [s.label for s in capcheck.schemes(std) if s.label not in labels]
+        assert absent == ([] if std == "11be" else ["be_upclocked 11ac 20M K=1 @60.48 GHz"])
+        assert v["label"][i:i + len(labels)] == labels and len(labels) == 9
+        for two, four in zip(_section(name, tag, 2, 9), _section(name, tag, 4, 9)):
+            lab = v["label"][i]
+            assert two.startswith(lab + " ") and four.startswith(lab + " ")
+            f2, f4 = two[50:].split(), four[50:].split()
+            assert f2[0] in ("run_cal_at", "chip_as_built")
+            assert (float(f2[1]), f2[2]) == (v["floor_db"][i], f"MCS{v['cap'][i]}")
+            # cap (table), eq. floor, cap (PER) "MCS4" or "MCS4-5", over its line "+0.22 dB", interval, verdict
+            assert f4[0] == f"MCS{v['cap'][i]}" and float(f4[1]) == v["floor_eq_db"][i]
+            assert f4[2].split("-")[0] == f"MCS{v['cap_per'][i]}"
+            assert (float(f4[3]), f4[4]) == (v["over_line_db"][i], "dB")
+            assert float(f4[5].strip("[,")) == v["over_line_low_db"][i]
+            assert float(f4[6].strip("]")) == v["over_line_high_db"][i]
+            assert " ".join(f4[7:]) == v["verdict"][i]
+            i += 1
+    assert i == 18
+    assert [v["verdict"][:9].count(k) for k in ("holds", "on the line", "does not hold")] == [4, 1, 4]
+    assert v["verdict"][9:] == ["holds"] * 9
 
 
 def test_the_entry_stands_on_the_tables_own_thresholds_and_margin():
     """What would make the stored check stale without a number in it moving: a re-measured
     threshold, or another margin for the rule."""
     v = spec.value(KEY)
-    by = {s.label: s.cfg for s in capcheck.schemes()}
+    by = {s.label: (std, s.cfg) for std in ("11be", "11ac") for s in capcheck.schemes(std)}
     assert v["margin_db"] == spec.value("assumed.decoder_cap_margin_db")
     for i, lab in enumerate(v["label"]):
-        t = spec.per_threshold_db("11be", by[lab].phy.bandwidth_hz, v["cap"][i])
+        std, cfg = by[lab]
+        t = spec.per_threshold_db(std, cfg.phy.bandwidth_hz, v["cap"][i])
         assert v["threshold_db"][i] == t
         # the columns agree with each other at the printed two decimals
         assert v["over_line_db"][i] == pytest.approx(-v["floor_eq_db"][i] - (t + v["margin_db"]), abs=0.011)
@@ -511,7 +527,7 @@ def test_the_entry_stands_on_the_tables_own_thresholds_and_margin():
         want = ("holds" if v["over_line_low_db"][i] >= 0 else "on the line" if v["over_line_high_db"][i] >= 0
                 else "does not hold")
         assert v["verdict"][i] == want
-        assert v["cap_per"][i] == decoder_cap(v["floor_eq_db"][i], "11be", by[lab].phy.bandwidth_hz)["mcs"]
+        assert v["cap_per"][i] == decoder_cap(v["floor_eq_db"][i], std, cfg.phy.bandwidth_hz)["mcs"]
 
 
 def test_accepted_puts_a_full_size_report_into_the_entrys_shape():
@@ -553,7 +569,12 @@ def test_the_mark_is_kept_only_on_the_chain_that_was_swept():
     assert compare.per_checked_cap(lab, floor, 6, 3.0) == got
     assert compare.per_checked_cap(lab, None, 6) is None and compare.per_checked_cap(lab, floor, None) is None
     # a row that was never swept, whatever it reads; and the neighbour's floor under this row's name
-    assert compare.per_checked_cap("be_upclocked 11ac 20M K=8 @60.48 GHz", floor, 6) is None
+    assert compare.per_checked_cap("be_upclocked 11ac 20M K=1 @60.48 GHz", floor, 6) is None    # it has no cap
+    assert compare.per_checked_cap("be_upclocked 11be 160M K=4 @60.48 GHz", floor, 6) is None   # not a row
+    # an 11ac row is found under its own floor and cap, not under an 11be row's
+    j = v["label"].index("be_upclocked 11ac 20M K=8 @60.48 GHz")
+    assert compare.per_checked_cap(v["label"][j], floor, 6) is None
+    assert compare.per_checked_cap(v["label"][j], v["floor_db"][j], 4)["verdict"] == "holds"
     assert compare.per_checked_cap(lab, v["floor_db"][i + 1], 6) is None
     # every swept row is found from its own printed floor
     for j, name in enumerate(v["label"]):

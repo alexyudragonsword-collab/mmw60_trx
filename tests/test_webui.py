@@ -25,7 +25,7 @@ from mmw60.webhost import GET_ROUTES, POST_HEADER, POST_ROUTES, WWW, State, make
 
 B32 = "be_upclocked 11ac 20M K=32 @60.48 GHz"
 #: be rows of the shipped table that carry the stored PER check's mark (data/spec: derived.decoder_cap_per_check)
-N_BE_MARKED = 9
+N_BE_MARKED = 18
 STALE_IN_TABLE = "document.querySelectorAll('#screen-table [data-state=\"stale\"]').length"
 SOURCES = sorted(WWW.glob("*.js")) + sorted(WWW.glob("*.html"))
 
