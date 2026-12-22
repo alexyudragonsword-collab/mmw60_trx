@@ -643,7 +643,14 @@ def build(schemes: list[Scheme], fe: Frontend60 | None = None, coeffs: PowerCoef
     if len(set(labels)) != len(labels):
         raise ValueError(f"scheme labels must be unique (they key the report): {labels}")
     if fe is None:
-        fe = Frontend60.from_config(built[0].cfg)
+        # no default (2026-12-22): one used to be built from the first row's config, and the first
+        # row of the default matrix is topology A's, whose config has the 60 GHz stage's IQ, TX
+        # leakage, RX DC and converters off — the zero-IF rows then ran on a front end no table uses
+        # (K = 4: calibrated floor -20.354 dB for -20.342).  Iron rule 2: the front end is one
+        # instance, and it is the caller's
+        raise ValueError("compare.build needs the front end every row shares: pass "
+                         "Frontend60.from_config(<the reference config>) (example 04 and the interface use "
+                         "zero_if_60ghz(k=8)); none is guessed from the rows")
     coeffs = coeffs or PowerCoefficients.from_spec()
     pa_evm = pa_isolated_evm_db(fe.pa_model, fe.obo_db, fe.obo_reference) if fe.pa_enabled else None
     rows = []

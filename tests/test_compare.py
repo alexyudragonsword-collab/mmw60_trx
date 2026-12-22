@@ -426,4 +426,8 @@ def test_budget_report_cli_writes_markdown_and_json(tmp_path):
     assert "802.11ay rows" in text
     with pytest.raises(ValueError, match="unique"):
         compare.build(compare.scheme_matrix(ks=(8, 8)), time_domain=False)
+    # no front end is guessed from the rows (2026-12-22): the first row's config is topology A's, and a
+    # front end built from it is not the one any table uses
+    with pytest.raises(ValueError, match="needs the front end every row shares"):
+        compare.build(compare.scheme_matrix(ks=(8,)), time_domain=False)
     assert budget_report.parse_base("11be:80e6") == ("11be", 80e6)

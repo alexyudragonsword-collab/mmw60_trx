@@ -111,8 +111,10 @@ def _one(job: dict) -> dict:
     steps under its last point, on a new seed, and the new sweep replaces it
     (``restarts`` says how often)."""
     cfg = coding.threshold_config(job["mcs"], waveform=job["waveform"], channel=job.get("channel", "flat"))
+    # sweep_on=False: this table answers the fault with the restart below, as its cite says; per_sweep's
+    # own answer (2026-12-22, go on along the grid) would measure the same thing another way
     kw = dict(refine_errors=job["refine_errors"], refine_max_packets=job["refine_max_packets"], target=TARGET,
-              packet=coding.sweep_packet)
+              packet=coding.sweep_packet, sweep_on=False)
     sw = per_sweep(cfg, job["grid"], job["max_packets"], job["min_errors"], **kw)
     restarts = 0
     while snr_at_per(sw, TARGET) is None and sw["n_errors"] and sw["n_errors"][-1] > 0 and restarts < RESTARTS:

@@ -335,7 +335,7 @@ class LinkSim:
 def per_sweep(cfg: Mmw60Config, snr_db: list[float], max_packets: int = 400,
               min_errors: int = 20, stop_below: float = 1e-3, seed: int | None = None,
               progress=None, refine_errors: int = 0, refine_max_packets: int = 0,
-              target: float = 1e-2, packet=None, sim=None) -> dict:
+              target: float = 1e-2, packet=None, sim=None, sweep_on: bool = True) -> dict:
     """PER at each SNR (ascending).  Each point stops at ``min_errors`` packet
     errors or ``max_packets``; the sweep stops once a point's PER is below
     ``stop_below`` with zero errors (the curve is past the target).
@@ -354,7 +354,18 @@ def per_sweep(cfg: Mmw60Config, snr_db: list[float], max_packets: int = 400,
 
     ``sim``: a link built elsewhere for this ``cfg`` — the row on the chains
     wifitrx's sequence calibrated (``compare.calibrated_link``) — in place of
-    ``LinkSim(cfg)``; the random stream is still seeded from ``cfg``."""
+    ``LinkSim(cfg)``; the random stream is still seeded from ``cfg``.
+
+    ``sweep_on`` (2026-12-22): "no error in ``max_packets``" ends the sweep on
+    thin evidence — at a true PER of 1.1 % it happens once in nine at 200
+    packets.  When the refinement then finds that point back above the
+    target, nothing brackets the target although the grid goes on, and the
+    crossing would read as never reached.  The sweep is taken up again from
+    the next grid point, on the same random stream, until a bracket stands
+    or the grid ends.  A sweep whose bracket stood the first time is
+    untouched, count for count.  False keeps the old behaviour
+    (``tools/measure_ay_thresholds.py`` answers the same fault with a restart
+    on a new seed, and its table says so)."""
     sim = LinkSim(cfg) if sim is None else sim
     if packet is None:
         if not sim.coded:
@@ -365,42 +376,52 @@ def per_sweep(cfg: Mmw60Config, snr_db: list[float], max_packets: int = 400,
             return r.rx.packet_error, r.rx.evm_db
     rng = np.random.default_rng(cfg.seed if seed is None else seed)
     out = {"snr_db": [], "per": [], "n_packets": [], "n_errors": [], "evm_db": []}
-    for s in snr_db:
-        n = err = 0
-        evm = []
-        while n < max_packets and err < min_errors:
-            pe, ev = packet(sim, s, rng)
-            n += 1
-            err += int(pe)
-            evm.append(ev)
-        per = err / n
-        out["snr_db"].append(float(s))
-        out["per"].append(per)
-        out["n_packets"].append(n)
-        out["n_errors"].append(err)
-        out["evm_db"].append(float(np.mean(evm)))
-        if progress:
-            progress(s, per, n, err)
-        if err == 0 and 1.0 / n < stop_below:
-            break
-        if err == 0 and n >= max_packets:
-            break
-    if refine_errors > 0:
-        cap = int(refine_max_packets) if refine_max_packets else 10 * max_packets
-        for _ in range(2):
-            idx = _bracket(out["per"], target)
-            todo = [i for i in idx if out["n_errors"][i] < refine_errors and out["n_packets"][i] < cap]
-            if not todo:
+    grid = [float(v) for v in snr_db]
+    nxt = 0
+    while True:
+        while nxt < len(grid):
+            s = grid[nxt]
+            nxt += 1
+            n = err = 0
+            evm = []
+            while n < max_packets and err < min_errors:
+                pe, ev = packet(sim, s, rng)
+                n += 1
+                err += int(pe)
+                evm.append(ev)
+            per = err / n
+            out["snr_db"].append(float(s))
+            out["per"].append(per)
+            out["n_packets"].append(n)
+            out["n_errors"].append(err)
+            out["evm_db"].append(float(np.mean(evm)))
+            if progress:
+                progress(s, per, n, err)
+            if err == 0 and 1.0 / n < stop_below:
                 break
-            for i in todo:
-                n, err = out["n_packets"][i], out["n_errors"][i]
-                while n < cap and err < refine_errors:
-                    pe, _ = packet(sim, out["snr_db"][i], rng)
-                    n += 1
-                    err += int(pe)
-                out["n_packets"][i], out["n_errors"][i], out["per"][i] = n, err, err / n
-                if progress:
-                    progress(out["snr_db"][i], err / n, n, err)
+            if err == 0 and n >= max_packets:
+                break
+        if refine_errors > 0:
+            cap = int(refine_max_packets) if refine_max_packets else 10 * max_packets
+            for _ in range(2):
+                idx = _bracket(out["per"], target)
+                todo = [i for i in idx if out["n_errors"][i] < refine_errors and out["n_packets"][i] < cap]
+                if not todo:
+                    break
+                for i in todo:
+                    n, err = out["n_packets"][i], out["n_errors"][i]
+                    while n < cap and err < refine_errors:
+                        pe, _ = packet(sim, out["snr_db"][i], rng)
+                        n += 1
+                        err += int(pe)
+                    out["n_packets"][i], out["n_errors"][i], out["per"][i] = n, err, err / n
+                    if progress:
+                        progress(out["snr_db"][i], err / n, n, err)
+        # the point the coarse pass stopped on came back above the target and nothing brackets it:
+        # the curve is not past the target yet, go on along the grid
+        if not (sweep_on and nxt < len(grid) and out["per"] and out["per"][-1] > target
+                and not _bracket(out["per"], target)):
+            break
     return out
 
 
