@@ -20,7 +20,9 @@ preset back-off, no DPD; topology A's chip as built), flat channel.
    floor** — the noise term that would put the crossing where it was
    measured — beside the EVM floor;
 4. the cap asked again from the equivalent floor, with the interval of the
-   measured crossing carried through.
+   measured crossing carried through;
+5. the same chains' error read OFDM symbol by OFDM symbol: an EVM is a mean
+   over a packet's symbols, a codeword lives inside about one of them.
 
 The sweeps run on a flat channel: what they check is the cap without the
 channel's tail beyond the guard interval.  The rows where that tail moves
@@ -83,23 +85,24 @@ def print_header(h: dict, quick: bool) -> None:
     if quick:
         print("sweeps: QUICK — three thin points each; the numbers below mean nothing")
     else:
-        print(f"sweeps: 1 dB grid from {h['grid_db'][0]:+g} to {h['grid_db'][-1]:+g} dB round the prediction, "
+        print(f"sweeps: {h['grid_db'][1] - h['grid_db'][0]:g} dB grid from {h['grid_db'][0]:+g} to "
+              f"{h['grid_db'][-1]:+g} dB round the prediction (a sweep stops at the first point past the target), "
               f"{h['packets']} packets or {h['errors']} errors a point; the two points bracketing PER "
               f"{h['target_per']:g} run on to {h['refine_errors']} errors or {h['refine_max_packets']} packets; "
-              "intervals are 95 % bootstrap")
+              "intervals are 95 % bootstrap — the threshold table's own method (tools/measure_thresholds.py)")
     print("SNR = per active subcarrier Es/N0; channel flat (the channel's tail beyond the guard interval is not in "
           "the sweep)")
 
 
 def print_table(rows: list[dict]) -> None:
     print("\n== 2. what the table says (example 04 §4b, right of the bar) ==")
-    print(f"{'row':<46} {'chains':<14} {'floor':>7} {'cap':>5} {'over its line':>13}   with the channel's tail")
+    print(f"{'row':<50} {'chains':<14} {'floor':>7} {'cap':>5} {'over its line':>13}   with the channel's tail")
     for r in rows:
         lo, hi = r["cap_with_tail_range"]
         tail = (f"floor {r['floor_with_tail_db']:.2f}, cap "
                 + (f"MCS{hi}" if lo == hi else f"MCS{lo}-{hi}") if abs(r["floor_with_tail_db"] - r["floor_db"]) >= 0.005
                 else "same")
-        print(f"{r['label']:<46} {r['source']:<14} {r['floor_db']:7.2f} {'MCS' + str(r['cap']):>5} "
+        print(f"{r['label']:<50} {r['source']:<14} {r['floor_db']:7.2f} {'MCS' + str(r['cap']):>5} "
               f"{r['margin_db']:+10.2f} dB   {tail}")
     print("chains: run_cal_at = wifitrx's sequence on the row's own chains; chip_as_built = topology A's chip, "
           "calibrated as it is built.  'over its line' = how far the floor is under T + margin of the cap MCS.")
@@ -107,11 +110,11 @@ def print_table(rows: list[dict]) -> None:
 
 def print_rows(rows: list[dict]) -> None:
     print("\n== 3. the packet error rate on the calibrated chains ==")
-    print(f"{'row':<46} {'MCS':>4} {'T':>6} {'predicted':>9} {'measured':>9} {'interval':<16} {'meas-pred':>9} "
+    print(f"{'row':<50} {'MCS':>4} {'T':>6} {'predicted':>9} {'measured':>9} {'interval':<16} {'meas-pred':>9} "
           f"{'eq. floor':>9} {'interval':<18} {'eq-EVM floor':>12}")
     for r in rows:
         for c in r["checks"]:
-            print(f"{r['label']:<46} {c['mcs']:>4} {c['threshold_db']:6.2f} {_f(c['predicted_snr_db']):>9} "
+            print(f"{r['label']:<50} {c['mcs']:>4} {c['threshold_db']:6.2f} {_f(c['predicted_snr_db']):>9} "
                   f"{_f(c['measured_snr_db']):>9} {_iv(c['measured_ci_db']):<16} "
                   f"{_f(c['delta_db'], '{:+.2f}', '—'):>9} "
                   f"{_f(c['floor_eq_db'], '{:.2f}', '—'):>9} {_iv(c['floor_eq_ci_db']):<18} "
@@ -125,7 +128,7 @@ def print_rows(rows: list[dict]) -> None:
             print(f"  {r['label']} MCS{c['mcs']}: "
                   + " ".join(f"{s:g}:{e}/{n}" for s, e, n in zip(sw["snr_db"], sw["n_errors"], sw["n_packets"])))
     print("\n== 4. the cap asked again from the equivalent floor of the cap MCS ==")
-    print(f"{'row':<46} {'cap (table)':>11} {'eq. floor':>9} {'cap (PER)':>10} {'over its line':>13}  verdict")
+    print(f"{'row':<50} {'cap (table)':>11} {'eq. floor':>9} {'cap (PER)':>10} {'over its line':>13}  verdict")
     for r in rows:
         rng = r["cap_measured_range"]
         if r["cap_measured"] is None and not rng:
@@ -134,12 +137,25 @@ def print_rows(rows: list[dict]) -> None:
             cap = f"MCS{r['cap_measured']}"
         else:
             cap = f"MCS{rng[0]}-{rng[1]}"
-        print(f"{r['label']:<46} {'MCS' + str(r['cap']):>11} {_f(r['floor_eq_db'], '{:.2f}', '—'):>9} {cap:>10} "
+        print(f"{r['label']:<50} {'MCS' + str(r['cap']):>11} {_f(r['floor_eq_db'], '{:.2f}', '—'):>9} {cap:>10} "
               f"{_f(r['margin_measured_db'], '{:+.2f} dB', '—'):>13}  {r['verdict']}")
     print("holds = the whole interval of the equivalent floor keeps the table's cap; on the line = the interval "
           "straddles the cap's line; does not hold = the whole interval is under it.")
+    print("\n== 5. the same chains' error, OFDM symbol by OFDM symbol (no noise, at the cap MCS) ==")
+    print(f"{'row':<50} {'symbols':>7} {'tones':>6} {'EVM':>7} {'symbol std':>10} {'if white':>8} {'worst symbol':>12} "
+          f"{'eq. floor':>9}")
+    for r in rows:
+        sp = r["spread"]
+        print(f"{r['label']:<50} {sp['symbols_per_packet']:>7} {sp['data_tones']:>6} {sp['evm_db']:7.2f} "
+              f"{sp['symbol_std_db']:7.2f} dB {sp['white_std_db']:5.2f} dB {sp['worst_symbol_db']:12.2f} "
+              f"{_f(r['floor_eq_db'], '{:.2f}', '—'):>9}")
+    print(f"{rows[0]['spread']['packets']} packets a row.  symbols = OFDM data symbols a packet; EVM = their mean (the "
+          "floor's reading, at the cap MCS); symbol std = the scatter of one symbol's EVM; if white = that scatter for "
+          "white noise of the same power; worst symbol = the mean over packets of the worst symbol's error.")
     s = capcheck.summary({"rows": rows})
     g = s["floor_gap_db"]
+    print(f"equivalent floor between the EVM and the worst symbol: {len(s['between_mean_and_worst_symbol'])} of "
+          f"{len(rows)} rows")
     print("\nequivalent floor - EVM floor: "
           + "; ".join(f"at the {'cap MCS' if k == 'cap' else 'MCS above'} "
                       + ("—" if v is None else f"{v[0]:+.2f} … {v[1]:+.2f} dB") for k, v in g.items()))

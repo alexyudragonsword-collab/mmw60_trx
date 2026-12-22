@@ -24,6 +24,10 @@ put the PER crossing where it was measured,
 and the cap is asked again from that floor.  ``floor_eq − floor`` is what the
 EVM reading misses for the decoder.
 
+Beside it, the same chain's error is read symbol by symbol (``symbol_spread``):
+an EVM is a mean over a packet's OFDM symbols, an LDPC codeword lives inside
+about one of them, and a packet is lost with its worst codeword.
+
 The sweep runs on a flat channel, so what it checks is the cap *without* the
 channel's tail beyond the guard interval (``dec_mcs_cal_td_flat``); the two
 rows where that tail moves the floor (1.28 and 2.56 GHz) are marked, and the
@@ -34,19 +38,29 @@ from __future__ import annotations
 import dataclasses as dc
 import math
 
+import numpy as np
+
 from . import compare, spec
 from .config import Mmw60Config, zero_if_60ghz
 from .frontend import Frontend60
 from .frontend.grid import MAX_MCS, decoder_cap
+from .rx.receiver import receive
 from .sim.curves import CurveSpec, run_curves
 
 #: packet error rate the thresholds are read at (``data/spec/per_thresholds.yaml``)
 TARGET = 1e-2
-#: SNR points round the predicted crossing [dB]
-GRID_DB = (-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0)
+#: SNR points round the predicted crossing [dB]: the step, the stopping rule and the refinement
+#: of the two points bracketing the target are the threshold table's own
+#: (``tools/measure_thresholds.py``), so the log-linear interpolation is the same on both sides
+#: of "predicted / measured"; a sweep stops at the first point past the target, so the points
+#: over the crossing cost nothing
+GRID_DB = tuple(-1.5 + 0.5 * i for i in range(16))
+QUICK_GRID_DB = (-1.0, 1.0, 3.0)
 #: packets / packet errors a grid point stops at, then the two points bracketing the target run on
-PACKETS, ERRORS = 150, 10
-REFINE_ERRORS, REFINE_MAX_PACKETS = 100, 6000
+PACKETS, ERRORS = 200, 15
+REFINE_ERRORS, REFINE_MAX_PACKETS = 60, 3000
+#: noise-free packets the symbol-by-symbol reading takes per row
+SPREAD_PACKETS = 40
 #: the standard whose rows are checked (the rows whose cap sits within a dB of a line)
 STANDARD = "11be"
 
@@ -74,6 +88,36 @@ def equivalent_floor_db(threshold_db: float, measured_snr_db: float | None) -> f
     return None if lin <= 0 else float(10 * math.log10(lin))
 
 
+def symbol_spread(sim, n_packets: int = SPREAD_PACKETS) -> dict:
+    """The chain's error OFDM symbol by OFDM symbol, no noise: ``sim.packet``'s three steps with
+    the equalised symbols kept, on the stream ``sim.cfg`` seeds.  ``evm_db`` is the packets' mean
+    (the reading the table's floor is, at this link's MCS); ``symbol_std_db`` how far one symbol's
+    EVM scatters round it; ``white_std_db`` what that scatter would be were the error white noise
+    of the same power (each symbol averages its data tones); ``worst_symbol_db`` the mean over
+    packets of the worst symbol's error power."""
+    if sim.cfg.rx.genie_csi:
+        raise ValueError("symbol_spread reads the link's own channel estimate")
+    rng = np.random.default_rng(sim.cfg.seed)
+    per_symbol, per_packet = [], []
+    tones = 0
+    for _ in range(int(n_packets)):
+        ref, frame = sim.transmit(rng)
+        y, _, _ = sim.impair(frame.x, rng, None)
+        res = receive(y, frame, ref, sim.phy, sim.cfg.rx, True)
+        tx = ref.symbols[:, ref.data_cols]
+        err = np.abs(res.eq_symbols[:, ref.data_cols] - tx) ** 2 / np.mean(np.abs(tx) ** 2)
+        per_symbol.append(err.mean(axis=1))
+        per_packet.append(float(err.mean()))
+        tones = int(err.shape[1])
+    worst = [float(s.max()) for s in per_symbol]
+    every = np.concatenate(per_symbol)
+    db = lambda p: float(10 * np.log10(p))                                  # noqa: E731
+    return {"packets": int(n_packets), "symbols_per_packet": int(per_symbol[0].size), "data_tones": tones,
+            "evm_db": db(np.mean(per_packet)), "symbol_std_db": float(np.std(10 * np.log10(every))),
+            "white_std_db": float(10 / math.log(10) / math.sqrt(tones)),
+            "worst_symbol_db": db(np.mean(worst)), "symbol_max_db": db(every.max()), "symbol_min_db": db(every.min())}
+
+
 def schemes(standard: str = STANDARD) -> list:
     """The table's own rows of one base standard, in the table's order."""
     return [s for s in compare.default_matrix()
@@ -85,13 +129,13 @@ def _with_mcs(cfg: Mmw60Config, mcs: int) -> Mmw60Config:
 
 
 def curve_specs(rows: list[dict], sch: list, fe_cfg: Mmw60Config, quick: bool = False) -> list[CurveSpec]:
-    """Two sweeps per row: the cap MCS and the one above, a 1 dB grid round each prediction."""
+    """Two sweeps per row: the cap MCS and the one above, the grid round each prediction."""
     by_label = {s.label: s for s in sch}
     out = []
     for r in rows:
         for c in r["checks"]:
             centre = c["predicted_snr_db"] if c["predicted_snr_db"] is not None else c["threshold_db"] + 6.0
-            grid = [round(centre + d, 2) for d in (GRID_DB[1::3] if quick else GRID_DB)]
+            grid = [round(centre + d, 2) for d in (QUICK_GRID_DB if quick else GRID_DB)]
             kw = {} if quick else {"refine_errors": REFINE_ERRORS, "refine_max_packets": REFINE_MAX_PACKETS}
             out.append(CurveSpec(f"{r['label']} MCS{c['mcs']}", _with_mcs(by_label[r["label"]].cfg, c["mcs"]), grid,
                                  6 if quick else PACKETS, 2 if quick else ERRORS,
@@ -107,11 +151,13 @@ def _check(standard: str, bandwidth_hz: float, mcs: int, floor_db: float) -> dic
             "predicted_snr_db": required_snr_db(t, floor_db)}
 
 
-def table_rows(sch: list, fe: Frontend60, progress=None) -> list[dict]:
+def table_rows(sch: list, fe: Frontend60, progress=None, spread_packets: int = SPREAD_PACKETS) -> list[dict]:
     """What the comparison table says of each row (``compare.build`` on the same instance): the
-    calibrated floor, the cap from it with and without the channel's tail, and the sweeps the check
-    will run.  Rows without a calibrated cap are left out."""
+    calibrated floor, the cap from it with and without the channel's tail, the sweeps the check
+    will run, and the row's error symbol by symbol at the cap MCS (``symbol_spread``).  Rows
+    without a calibrated cap are left out."""
     rep = compare.build(sch, fe, progress=progress)
+    by_label = {s.label: s for s in sch}
     m = float(spec.value("assumed.decoder_cap_margin_db"))
     out = []
     for r in rep["rows"]:
@@ -129,6 +175,8 @@ def table_rows(sch: list, fe: Frontend60, progress=None) -> list[dict]:
                     "cap_with_tail_range": list(r["dec_mcs_cal_td_range"]),
                     # how far the measured floor is over the cap's own line (positive = the cap holds)
                     "margin_db": float(-floor - (checks[0]["threshold_db"] + m)), "cap_margin_rule_db": m,
+                    "spread": symbol_spread(compare.calibrated_link(_with_mcs(by_label[r["label"]].cfg, cap), fe),
+                                            spread_packets),
                     "checks": checks})
     return out
 
@@ -177,7 +225,7 @@ def header(fe: Frontend60, fe_cfg: Mmw60Config, quick: bool) -> dict:
     return {"standard": STANDARD, "target_per": TARGET, "grid_db": list(GRID_DB), "packets": PACKETS, "errors": ERRORS,
             "refine_errors": REFINE_ERRORS, "refine_max_packets": REFINE_MAX_PACKETS, "quick": bool(quick),
             "cap_margin_db": float(spec.value("assumed.decoder_cap_margin_db")),
-            "floor_packets": compare.cal_td_packets(),
+            "floor_packets": compare.cal_td_packets(), "spread_packets": 4 if quick else SPREAD_PACKETS,
             "frontend": {"pa": d["pa"], "obo_db": d["obo_db"], "obo_reference": d["obo_reference"],
                          "pout_dbm": d["pout_dbm"], "lo_ipn_dbc": d["lo_ipn_dbc"]},
             "frontend_from": {"topology": fe_cfg.topology, "k": int(fe_cfg.upclock_k),
@@ -198,7 +246,7 @@ def build(sch: list | None = None, fe_cfg: Mmw60Config | None = None, quick: boo
         sch = [s for s in sch if s.label in labels]
     rep = {"header": header(fe, fe_cfg, quick), "rows": []}
     say("header", rep["header"])
-    rows = table_rows(sch, fe)
+    rows = table_rows(sch, fe, spread_packets=4 if quick else SPREAD_PACKETS)
     say("table", rows)
     specs = curve_specs(rows, sch, fe_cfg, quick)
     res = run_curves(specs, TARGET, jobs, log=lambda line: say("curve", line), cache_dir=cache_dir)
@@ -220,10 +268,14 @@ def summary(rep: dict) -> dict:
         for name, c in zip(("cap", "above"), r["checks"]):
             if c.get("floor_gap_db") is not None:
                 gaps[name].append(c["floor_gap_db"])
-    return {"verdicts": out,
+    # where the cap MCS's equivalent floor sits against the same chain's symbol-by-symbol reading
+    between = [r["label"] for r in rep["rows"]
+               if r.get("floor_eq_db") is not None and r.get("spread")
+               and r["spread"]["evm_db"] <= r["floor_eq_db"] <= r["spread"]["worst_symbol_db"]]
+    return {"verdicts": out, "between_mean_and_worst_symbol": between,
             "floor_gap_db": {k: (None if not v else [float(min(v)), float(max(v))]) for k, v in gaps.items()}}
 
 
-__all__ = ["TARGET", "GRID_DB", "PACKETS", "ERRORS", "REFINE_ERRORS", "REFINE_MAX_PACKETS", "STANDARD",
-           "reference_config", "required_snr_db", "equivalent_floor_db", "schemes", "curve_specs", "table_rows",
-           "header", "build", "summary"]
+__all__ = ["TARGET", "GRID_DB", "QUICK_GRID_DB", "PACKETS", "ERRORS", "REFINE_ERRORS", "REFINE_MAX_PACKETS",
+           "STANDARD", "SPREAD_PACKETS", "symbol_spread", "reference_config", "required_snr_db",
+           "equivalent_floor_db", "schemes", "curve_specs", "table_rows", "header", "build", "summary"]

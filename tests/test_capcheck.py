@@ -141,6 +141,59 @@ def test_every_sweep_of_the_check_asks_for_the_calibrated_chain(fe):
     assert all(s.refine_errors == capcheck.REFINE_ERRORS and s.max_packets == capcheck.PACKETS for s in specs)
 
 
+def test_the_sweeps_are_measured_the_way_the_thresholds_were():
+    # both sides of "predicted / measured" go through the same log-linear interpolation on the
+    # same step, the same stopping rule and the same refinement of the two bracketing points
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[1] / "tools" / "measure_thresholds.py"
+    sp = importlib.util.spec_from_file_location("measure_thresholds", path)
+    tool = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(tool)
+    assert (capcheck.REFINE_ERRORS, capcheck.REFINE_MAX_PACKETS) == (tool.REFINE_ERRORS, tool.REFINE_MAX_PACKETS)
+    src = path.read_text()
+    assert 'ap.add_argument("--step", type=float, default=0.5)' in src
+    assert 'ap.add_argument("--max-packets", type=int, default=200)' in src
+    assert 'ap.add_argument("--min-errors", type=int, default=15)' in src
+    steps = {round(b - a, 9) for a, b in zip(capcheck.GRID_DB, capcheck.GRID_DB[1:])}
+    assert steps == {0.5} and (capcheck.PACKETS, capcheck.ERRORS) == (200, 15)
+    assert capcheck.GRID_DB[0] <= -1.5 and capcheck.GRID_DB[-1] >= 4.0 and capcheck.TARGET == 1e-2
+
+
+# ---- the error symbol by symbol -----------------------------------------------------------------
+def test_symbol_spread_reads_the_links_own_packets(fe):
+    s = _row(4)
+    cfg = dc.replace(s.cfg, phy=dc.replace(s.cfg.phy, mcs=6))
+    sp = capcheck.symbol_spread(compare.calibrated_link(cfg, fe), 6)
+    sim = compare.calibrated_link(cfg, fe)
+    rng = np.random.default_rng(sim.cfg.seed)
+    e = np.array([sim.packet(None, rng).rx.evm_db for _ in range(6)])
+    assert sp["evm_db"] == pytest.approx(float(10 * np.log10(np.mean(10 ** (e / 10)))), abs=1e-9)
+    assert (sp["packets"], sp["symbols_per_packet"], sp["data_tones"]) == (6, 8, 980)
+    assert sp["white_std_db"] == pytest.approx(10 / math.log(10) / math.sqrt(980))
+    # the chain's error is not white from symbol to symbol: measured 0.52 dB against 0.14 dB
+    assert sp["symbol_std_db"] > 2.5 * sp["white_std_db"]
+    assert sp["symbol_min_db"] < sp["evm_db"] < sp["worst_symbol_db"] < sp["symbol_max_db"]
+    assert 0.4 < sp["worst_symbol_db"] - sp["evm_db"] < 1.2                  # measured 0.75 (40 packets)
+
+
+def test_symbol_spread_of_white_noise_is_the_white_figure():
+    # the ideal chain in noise: one symbol's EVM scatters as the mean of its tones does
+    c = _coded()
+    ideal = dc.replace(c.ideal(), channel=ChannelConfig(model="flat"))
+    sim = LinkSim(ideal)
+
+    class Noisy:                                   # the same link, read at 20 dB instead of noise-free
+        cfg, phy, transmit = sim.cfg, sim.phy, sim.transmit
+
+        @staticmethod
+        def impair(x, rng, snr_db):
+            return sim.impair(x, rng, 20.0)
+    sp = capcheck.symbol_spread(Noisy, 12)
+    assert sp["evm_db"] == pytest.approx(-20.0, abs=0.25)
+    assert sp["symbol_std_db"] == pytest.approx(sp["white_std_db"], rel=0.35)
+
+
 # ---- the verdict --------------------------------------------------------------------------------
 def _filled(measured, ci, floor=-20.34, cap=6):
     t = spec.per_threshold_db("11be", BW, cap)
