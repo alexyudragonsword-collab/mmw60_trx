@@ -202,7 +202,7 @@ def main(argv=None) -> int:
           "(data/spec/per_thresholds.yaml); reachable while -floor >= threshold + margin ==")
     print(f"{'scheme':<44} {'floor':>6} {'conf':>5} {'dec':>6} {'next':>6} {'T[dB]':>6} {'SNRreq':>6} {'costs':>6} "
           f"{'dec-cal':>7} {'next':>6} {'Mb/s':>6} {'pJ/bit':>7}  |  {'TD cal':>7} {'+ISI':>7} {'dec':>6} {'next':>6} "
-          f"{'Mb/s':>6} {'pJ/bit':>7}")
+          f"{'Mb/s':>6} {'pJ/bit':>7}  {'PER':>5} {'line':>6}  verdict")
     for r in rep["rows"]:
         g = lambda v, fmt: "    —" if v is None else fmt.format(v)  # noqa: E731
         thr = None if r["dec_mcs"] is None else r["dec_required_snr_db"] - r["dec_penalty_db"]
@@ -215,7 +215,9 @@ def main(argv=None) -> int:
               f"{g(r['dec_floor_cal_td_db'], '{:7.2f}'):>7} "
               f"{format_cap(r['dec_mcs_cal_td'], r['dec_mcs_cal_td_range']):>6} "
               f"{g(r['dec_cal_td_next_margin_db'], '{:+6.2f}'):>6} {g(r['dec_rate_cal_td_mbps'], '{:6.0f}'):>6} "
-              f"{'      —' if not r['power_dec_cal_td'] else format(r['power_dec_cal_td']['pj_per_bit'], '7.0f')}")
+              f"{'      —' if not r['power_dec_cal_td'] else format(r['power_dec_cal_td']['pj_per_bit'], '7.0f')}  "
+              f"{g(r['dec_mcs_cal_td_per'], 'MCS{}'):>5} {g(r['dec_cal_td_per_margin_db'], '{:+6.2f}'):>6}  "
+              f"{r['dec_cal_td_per_verdict'] or '—'}")
     print("floor = the worse of the analytic floor and the time-domain EVM of table 1 (the analytic sum is optimistic once the "
           "IQ image is no small perturbation; dec-cal has only the analytic floor at the calibrated IRR)")
     print("right of the bar: the decoder's cap over the floor measured on the calibrated chain (TD cal of section 1b; "
@@ -228,6 +230,18 @@ def main(argv=None) -> int:
             and (r["dec_mcs_cal_td_flat"] != r["dec_mcs_cal_td"]
                  or r["dec_mcs_cal_td_range"][0] != r["dec_mcs_cal_td_range"][1])]
     print("  the ISI term's part in it (rows whose cap, or whose cap's range, it moves): " + ("; ".join(flat) or "none"))
+    checked = [r for r in rep["rows"] if r["dec_cal_td_per_verdict"]]
+    short = [r["label"] for r in checked if r["dec_cal_td_per_verdict"] == "does not hold"]
+    print("PER, line, verdict = that cap checked by packet error rate (example 17; data/spec: "
+          f"{compare.PER_CHECK_KEY}), a mark beside the column: dec, Mb/s and pJ/bit left of it stay the EVM "
+          "floor's reading.  The sweeps ran on the same calibrated chain, flat (no +ISI); PER = the cap their "
+          "equivalent floor gives by the same rule, line = how far that floor clears the line of the cap without "
+          "the ISI term; holds / on the line / does not hold = its interval against the line.  — = not swept on "
+          "this chain (the mark is kept only while the row's label, floor, cap and margin are the swept ones)")
+    print(f"  swept: {len(checked)} rows; the margin of the rule is not kept on {len(short)}"
+          + (": " + "; ".join(short) if short else "")
+          + ".  The cap MCS itself decodes on every swept row: what is short is the margin, read from the "
+          "equivalent floor of that MCS, not a measurement at the MCS below")
     print("conf = the transmitter-conformance cap of table 1 (floor 3 dB under the standard's TX-EVM limit); dec = what the "
           "decoder carries; the rate and pJ/bit here are at the decoder cap (table 1 and 4 stay at the conformance cap)")
     print("MCS5–6 = the cap with every threshold at the upper / lower end of its 95 % interval (counting statistics "

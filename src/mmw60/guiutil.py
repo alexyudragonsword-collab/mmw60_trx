@@ -524,7 +524,11 @@ BE_FIELDS = {
     # the decoder's cap over that measured floor: the time-domain part's, and the stored thresholds'
     "table.td+thresholds.be": ["dec_mcs_cal_td", "dec_mcs_cal_td_range", "dec_cal_td_next_margin_db",
                                "dec_rate_cal_td_mbps", "power_dec_cal_td", "dec_cap_cal_td_display",
-                               "dec_mcs_cal_td_flat"],
+                               "dec_mcs_cal_td_flat",
+                               # that cap checked by PER where example 17 swept this very chain
+                               # (compare.per_checked_cap; stored, data/spec): a mark, not a reading
+                               "dec_mcs_cal_td_per", "dec_cal_td_per_margin_db", "dec_cal_td_per_margin_ci_db",
+                               "dec_cal_td_per_verdict"],
     # the 802.11ay rows: every field is ``table.ay``'s; these also lean on the stored ay thresholds
     "table.ay+thresholds.ay": ["dec_mcs", "dec_mcs_cal", "dec_rate_mbps", "dec_rate_cal_mbps", "power_dec",
                                "power_dec_cal", "dec_margin_db"],
@@ -541,7 +545,8 @@ DISPLAY = {"floor_db": 1, "floor_cal_db": 1, "td_evm_db": 1, "td_delta_db": 1, "
            "dec_next_margin_db": 2, "dec_cal_next_margin_db": 2, "dec_required_snr_db": 2, "dec_penalty_db": 2,
            "eirp_margin_db": 0, "ay_floor_db": 2, "cfo_subcarriers": 2, "terms_share_pct": 1, "pj_ratio": 2,
            "ipn_dbc": 1, "pn_ici_db": 1, "td_cal_evm_db": 2, "td_cal_packets_db": 2,
-           "dec_rate_cal_td_mbps": 0, "dec_cal_td_next_margin_db": 2, "dec_floor_cal_td_db": 2}
+           "dec_rate_cal_td_mbps": 0, "dec_cal_td_next_margin_db": 2, "dec_floor_cal_td_db": 2,
+           "dec_cal_td_per_margin_db": 2}
 
 
 def terms_share(terms_db: dict) -> dict:

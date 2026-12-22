@@ -331,6 +331,31 @@ def summary(rep: dict) -> dict:
             "floor_eq_minus_tail_db": span(under)}
 
 
+def accepted(rep: dict) -> dict:
+    """A full-size report in the shape of data/spec: derived.decoder_cap_per_check
+    (``compare.PER_CHECK_KEY``) — per row the floor the check ran on, the table's cap and its
+    threshold, and what the PER says of that cap, every figure at the two decimals example 17 prints.
+    ``compare.per_checked_cap`` reads the entry to mark the table's column."""
+    if rep["header"]["quick"]:
+        raise ValueError("a quick report's numbers mean nothing; the entry is the full-size run's")
+
+    def two(v):
+        return None if v is None else float(f"{v:.2f}")
+    rows = rep["rows"]
+    ci = [r["margin_measured_ci_db"] or [None, None] for r in rows]
+    return {"label": [r["label"] for r in rows],
+            "floor_db": [two(r["floor_db"]) for r in rows],
+            "cap": [int(r["cap"]) for r in rows],
+            "threshold_db": [float(r["checks"][0]["threshold_db"]) for r in rows],
+            "floor_eq_db": [two(r["floor_eq_db"]) for r in rows],
+            "cap_per": [r["cap_measured"] for r in rows],
+            "over_line_db": [two(r["margin_measured_db"]) for r in rows],
+            "over_line_low_db": [two(c[0]) for c in ci],
+            "over_line_high_db": [two(c[1]) for c in ci],
+            "verdict": [r["verdict"] for r in rows],
+            "margin_db": float(rep["header"]["cap_margin_db"])}
+
+
 __all__ = ["TARGET", "GRID_DB", "QUICK_GRID_DB", "PACKETS", "ERRORS", "REFINE_ERRORS", "REFINE_MAX_PACKETS",
            "STANDARD", "SPREAD_PACKETS", "symbol_spread", "spreads", "reference_config", "lo_off", "required_snr_db",
-           "equivalent_floor_db", "schemes", "curve_specs", "table_rows", "header", "build", "summary"]
+           "equivalent_floor_db", "schemes", "curve_specs", "table_rows", "header", "build", "summary", "accepted"]

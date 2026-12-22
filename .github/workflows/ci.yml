@@ -32,7 +32,9 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # 60, not 40 (2026-12-22): the job with the JIT off ran 20.9-38.9 min on unchanged code and was
+    # cancelled at 40.3 min once; the runner's speed, not the tests, sets where in that range it lands
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

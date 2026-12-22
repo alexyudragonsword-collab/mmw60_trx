@@ -86,6 +86,11 @@ def test_the_calibrated_link_reads_the_floor_the_table_reads(fe):
     assert row.td_cal_source == "run_cal_at" and row.td_cal_evm_db == compare._mean_evm_db(e)
     # and it is not the raw chain's reading
     assert abs(row.td_cal_evm_db - row.td_evm_db) > 0.5
+    # a freshly evaluated row carries the stored PER check of that chain beside its cap (2026-12-22):
+    # the column's own reading stays MCS6
+    assert (row.dec_mcs_cal_td, row.dec_mcs_cal_td_flat) == (6, 6)
+    assert (row.dec_mcs_cal_td_per, row.dec_cal_td_per_verdict) == (6, "on the line")
+    assert (row.dec_cal_td_per_margin_db, row.dec_cal_td_per_margin_ci_db) == (0.1, (-0.02, 0.28))
 
 
 def test_topology_a_needs_no_hand_off_and_a_behavioural_row_has_no_calibrated_chain(fe):
@@ -347,3 +352,102 @@ def test_build_quick_runs_one_row_end_to_end_and_is_json_safe():
     assert rep["header"]["frontend"]["lo_phase_noise"] is True
     assert r["spread"]["packets"] == r["spread_lo_off"]["packets"] == 4
     assert r["spread_lo_off"]["evm_db"] < r["spread"]["evm_db"]
+
+
+# ---- the accepted rows as a data-table entry, and the mark the comparison table takes from it ------
+ACCEPTED = REPO / "examples" / "expected" / "17_decoder_cap_on_calibrated_chains.txt"
+KEY = "derived.decoder_cap_per_check"
+
+
+def _section(n: int) -> list[str]:
+    """The table lines of section ``n`` of the accepted output (between its header line and its footnote)."""
+    text = ACCEPTED.read_text(encoding="utf-8").splitlines()
+    start = next(i for i, ln in enumerate(text) if ln.startswith(f"== {n}. "))
+    return text[start + 2:start + 2 + len(capcheck.schemes())]
+
+
+def test_the_entry_is_the_accepted_output_digit_for_digit():
+    """data/spec: derived.decoder_cap_per_check against ``examples/expected/17_…txt``: the floor of
+    section 2 and every column of section 4, as printed."""
+    e = spec.survey(KEY)
+    v = e.value
+    assert e.source == "derived" and ACCEPTED.name in e.cite and KEY == compare.PER_CHECK_KEY
+    labels = [s.label for s in capcheck.schemes()]
+    assert v["label"] == labels and all(len(v[k]) == 9 for k in v if k != "margin_db")
+    for i, (two, four) in enumerate(zip(_section(2), _section(4))):
+        assert two.startswith(labels[i] + " ") and four.startswith(labels[i] + " ")
+        f2, f4 = two[50:].split(), four[50:].split()
+        assert f2[0] in ("run_cal_at", "chip_as_built")
+        assert (float(f2[1]), f2[2]) == (v["floor_db"][i], f"MCS{v['cap'][i]}")
+        # cap (table), eq. floor, cap (PER), over its line "+0.22 dB", interval "[+0.07, +0.39]", verdict
+        assert f4[0] == f"MCS{v['cap'][i]}" and float(f4[1]) == v["floor_eq_db"][i]
+        assert f4[2] == f"MCS{v['cap_per'][i]}"
+        assert (float(f4[3]), f4[4]) == (v["over_line_db"][i], "dB")
+        assert float(f4[5].strip("[,")) == v["over_line_low_db"][i]
+        assert float(f4[6].strip("]")) == v["over_line_high_db"][i]
+        assert " ".join(f4[7:]) == v["verdict"][i]
+    assert [v["verdict"].count(k) for k in ("holds", "on the line", "does not hold")] == [4, 1, 4]
+
+
+def test_the_entry_stands_on_the_tables_own_thresholds_and_margin():
+    """What would make the stored check stale without a number in it moving: a re-measured
+    threshold, or another margin for the rule."""
+    v = spec.value(KEY)
+    by = {s.label: s.cfg for s in capcheck.schemes()}
+    assert v["margin_db"] == spec.value("assumed.decoder_cap_margin_db")
+    for i, lab in enumerate(v["label"]):
+        t = spec.per_threshold_db("11be", by[lab].phy.bandwidth_hz, v["cap"][i])
+        assert v["threshold_db"][i] == t
+        # the columns agree with each other at the printed two decimals
+        assert v["over_line_db"][i] == pytest.approx(-v["floor_eq_db"][i] - (t + v["margin_db"]), abs=0.011)
+        assert v["over_line_low_db"][i] <= v["over_line_db"][i] <= v["over_line_high_db"][i]
+        want = ("holds" if v["over_line_low_db"][i] >= 0 else "on the line" if v["over_line_high_db"][i] >= 0
+                else "does not hold")
+        assert v["verdict"][i] == want
+        assert v["cap_per"][i] == decoder_cap(v["floor_eq_db"][i], "11be", by[lab].phy.bandwidth_hz)["mcs"]
+
+
+def test_accepted_puts_a_full_size_report_into_the_entrys_shape():
+    row = {"label": "a row", "floor_db": -20.3416, "cap": 6, "floor_eq_db": -19.7349, "cap_measured": 6,
+           "margin_measured_db": 0.1036, "margin_measured_ci_db": [-0.0219, 0.2833], "verdict": "on the line",
+           "checks": [{"threshold_db": 16.63}, {"threshold_db": 18.42}]}
+    none = dict(row, label="no crossing", floor_eq_db=None, cap_measured=None, margin_measured_db=None,
+                margin_measured_ci_db=None, verdict="no crossing")
+    rep = {"header": {"quick": False, "cap_margin_db": 3.0}, "rows": [row, none]}
+    got = capcheck.accepted(rep)
+    assert got == {"label": ["a row", "no crossing"], "floor_db": [-20.34, -20.34], "cap": [6, 6],
+                   "threshold_db": [16.63, 16.63], "floor_eq_db": [-19.73, None], "cap_per": [6, None],
+                   "over_line_db": [0.1, None], "over_line_low_db": [-0.02, None], "over_line_high_db": [0.28, None],
+                   "verdict": ["on the line", "no crossing"], "margin_db": 3.0}
+    assert set(got) == set(spec.value(KEY))
+    with pytest.raises(ValueError, match="quick"):
+        capcheck.accepted({"header": {"quick": True, "cap_margin_db": 3.0}, "rows": [row]})
+
+
+def test_the_mark_is_kept_only_on_the_chain_that_was_swept():
+    """``compare.per_checked_cap``: the stored check speaks for a row while its label, its floor, the
+    cap it asked about and the rule's margin are the swept ones, and for nothing else."""
+    v = spec.value(KEY)
+    i = v["label"].index("be_upclocked 11be 80M K=8 @60.48 GHz")
+    lab, floor = v["label"][i], v["floor_db"][i]
+    got = compare.per_checked_cap(lab, floor, 6)
+    assert got == {"mcs": 5, "over_line_db": -0.38, "over_line_ci_db": (-0.56, -0.17), "floor_eq_db": -19.25,
+                   "verdict": "does not hold"}
+    # the floor as the table reads it, not as printed: anywhere inside the printed digits
+    assert compare.per_checked_cap(lab, -20.431212581682544, 6) == got
+    assert compare.per_checked_cap(lab, floor + 0.01, 6) == got and compare.per_checked_cap(lab, floor - 0.01, 6) == got
+    assert compare.PER_CHECK_FLOOR_TOL_DB == 0.01
+    # another chain under the same name: the front end with its LO phase noise off reads -22.18 dB
+    assert compare.per_checked_cap(lab, -22.18, 7) is None
+    assert compare.per_checked_cap(lab, floor + 0.02, 6) is None
+    assert compare.per_checked_cap(lab, floor - 0.02, 6) is None
+    assert compare.per_checked_cap(lab, floor, 5) is None                 # not the cap that was asked about
+    assert compare.per_checked_cap(lab, floor, 6, 2.0) is None            # not the margin it was asked with
+    assert compare.per_checked_cap(lab, floor, 6, 3.0) == got
+    assert compare.per_checked_cap(lab, None, 6) is None and compare.per_checked_cap(lab, floor, None) is None
+    # a row that was never swept, whatever it reads; and the neighbour's floor under this row's name
+    assert compare.per_checked_cap("be_upclocked 11ac 20M K=8 @60.48 GHz", floor, 6) is None
+    assert compare.per_checked_cap(lab, v["floor_db"][i + 1], 6) is None
+    # every swept row is found from its own printed floor
+    for j, name in enumerate(v["label"]):
+        assert compare.per_checked_cap(name, v["floor_db"][j], v["cap"][j])["verdict"] == v["verdict"][j]
