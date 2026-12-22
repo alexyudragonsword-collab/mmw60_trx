@@ -124,7 +124,6 @@ function renderArray() {
 }
 
 /* ------------------------------------------------------------------ SC against OFDM */
-const signed = (v, d) => (nil(v) ? "—" : (v > 0 ? "+" : "") + fx(v, d));
 const mc = r => `${esc(r.modulation)} ${esc(r.code_rate)}`;
 const never = v => (nil(v) ? `<span class="mut">—</span>` : fx(v, 2));
 /* SC against OFDM item by item: the host computed every pair, its percentage and who is ahead from

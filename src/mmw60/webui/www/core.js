@@ -102,6 +102,18 @@ const mhz = v => (nil(v) ? "—" : plain(v / 1e6));
 function secs(v) { if (nil(v)) return "—"; const a = Math.abs(v), [sc, u] = a >= 1 ? [1, "s"] : a >= 1e-3 ? [1e-3, "ms"] : a >= 1e-6 ? [1e-6, "µs"] : [1e-9, "ns"]; return plain(Number((v / sc).toPrecision(4))) + " " + u; }
 const gbps = v => (nil(v) ? "—" : fx(v / 1e9, 2));
 const mcs = v => (nil(v) ? "—" : "MCS" + v);
+/* a difference with its sign */
+const signed = (v, d) => (nil(v) ? "—" : (v > 0 ? "+" : "") + fx(v, d));
+/* The calibrated decoder cap as the packet error rate reads it: a mark the payload carries beside the
+ * cap (the stored check of examples 17 and 18), never a reading of this page.  The verdict's words
+ * are the page's; an unknown verdict is shown as it came. */
+const PER_VERDICT = { "holds": ["站得住", "holds"], "on the line": ["压线", "on the line"], "does not hold": ["站不住", "does not hold"],
+  "no crossing": ["没有交点", "no crossing"], "error floor": ["无噪声也丢包", "packets lost with no noise"] };
+function perMark(cap, verdict, margin, ci, digits) {
+  if (nil(verdict)) return "";
+  const w = PER_VERDICT[verdict], iv = ci ? ` [${signed(ci[0], digits)}, ${nil(ci[1]) ? "—" : signed(ci[1], digits)}]` : "";
+  return `<span class="per" data-per-verdict="${esc(verdict)}">${T("PER 复核", "by PER")} <b>${mcs(cap)}</b> <span class="${verdict === "holds" ? "ok" : "dg"}">${w ? T(...w) : esc(verdict)}</span>${nil(margin) ? "" : ` <span class="mut">${T("离线", "over its line")} ${signed(margin, digits)} dB${iv}</span>`}</span>`;
+}
 /* a duration in seconds as a person reads it */
 function dur(s) { if (nil(s)) return "—"; s = Math.round(s); return s < 90 ? s + " s" : Math.floor(s / 60) + " min " + String(s % 60).padStart(2, "0") + " s"; }
 function when(at) { if (!at) return ""; const d = new Date(at * 1000), p = n => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; }
