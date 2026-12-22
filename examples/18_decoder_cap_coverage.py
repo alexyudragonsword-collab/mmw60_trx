@@ -111,6 +111,26 @@ class AyPrinter:
         print("floor = the table's, at the points this MCS's tones / chips carry (one short packet); over its line = "
               "how far it is under T + margin; errors = packets lost with no noise at all; EVM here = the mean EVM of "
               "these 4096-byte packets.  The first row of each block is the table's cap.")
+        for r in rows:
+            bp = r.get("block_profile")
+            if not bp:
+                continue
+            print(f"\n{r['label']} MCS{bp['mcs']}, no noise: where in the block the error sits "
+                  f"({bp['lo_on']['packets']} packets, {bp['lo_on']['blocks']} blocks of "
+                  f"{bp['lo_on']['data_per_block']} data symbols; a codeword rides on {bp['lo_on']['run_symbols']})")
+            print(f"{'front end':<20} {'EVM':>7}   by eighth of the block, guard to guard"
+                  f"{'':>22} one codeword's symbols: {'median':>7} {'p99':>7} {'worst':>7} {'p99 − EVM':>10}")
+            for name, tag in (("lo_on", "the table's"), ("lo_off", "LO phase noise off")):
+                b = bp[name]
+                if b is None:
+                    continue
+                print(f"{tag:<20} {b['evm_db']:7.2f}   {' '.join(f'{v:6.2f}' for v in b['by_eighth_db'])}"
+                      f"{'':>24} {b['run_median_db']:7.2f} {b['run_p99_db']:7.2f} {b['run_max_db']:7.2f} "
+                      f"{b['run_p99_db'] - b['evm_db']:+8.2f} dB")
+            print("the receiver follows the phase with a straight line between the two guard intervals of a block "
+                  f"({ex17.src_tag('assumed.ay_receiver')}: sc_phase); what the LO's phase does inside the block stays "
+                  "on the data.  The floor the table reads is the EVM column; a codeword is decoded on its own run "
+                  "of symbols, and a packet is lost with its worst codeword.")
 
     def _rows(self, rows):
         print(f"\n== {self.tag}3. the sweeps ==")

@@ -531,7 +531,10 @@ BE_FIELDS = {
                                "dec_cal_td_per_verdict"],
     # the 802.11ay rows: every field is ``table.ay``'s; these also lean on the stored ay thresholds
     "table.ay+thresholds.ay": ["dec_mcs", "dec_mcs_cal", "dec_rate_mbps", "dec_rate_cal_mbps", "power_dec",
-                               "power_dec_cal", "dec_margin_db"],
+                               "power_dec_cal", "dec_margin_db",
+                               # the stored PER check's mark beside the calibrated decoder cap (example 18 B)
+                               "dec_mcs_cal_per", "dec_rate_cal_per_mbps", "dec_cal_per_verdict",
+                               "dec_cal_per_margin_db", "dec_cal_per_margin_ci_db", "dec_cal_per_lost"],
 }
 #: every row field the time-domain part's report owns (``assemble_table`` takes them from it)
 TD_ROW_FIELDS = BE_FIELDS["table.td"] + BE_FIELDS["table.td+thresholds.be"]
@@ -546,7 +549,7 @@ DISPLAY = {"floor_db": 1, "floor_cal_db": 1, "td_evm_db": 1, "td_delta_db": 1, "
            "eirp_margin_db": 0, "ay_floor_db": 2, "cfo_subcarriers": 2, "terms_share_pct": 1, "pj_ratio": 2,
            "ipn_dbc": 1, "pn_ici_db": 1, "td_cal_evm_db": 2, "td_cal_packets_db": 2,
            "dec_rate_cal_td_mbps": 0, "dec_cal_td_next_margin_db": 2, "dec_floor_cal_td_db": 2,
-           "dec_cal_td_per_margin_db": 2}
+           "dec_cal_td_per_margin_db": 2, "dec_cal_per_margin_db": 2, "dec_rate_cal_per_mbps": 0}
 
 
 def terms_share(terms_db: dict) -> dict:

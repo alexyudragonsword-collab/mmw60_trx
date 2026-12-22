@@ -503,6 +503,46 @@ def _ay_screen_job(job: tuple) -> dict:
             "evm_db": float(10 * np.log10(np.mean(10 ** (evm / 10))))}
 
 
+#: packets a single-carrier block profile reads
+SC_PROFILE_PACKETS = 40
+
+
+def sc_block_profile(sim, n_packets: int = SC_PROFILE_PACKETS) -> dict:
+    """Where a single-carrier link's error sits inside its blocks, no noise: ``by_eighth_db`` the
+    error by position in the block (eight equal parts, the guard intervals on either side), and the
+    error over one codeword's length of symbols (``run_symbols`` = the code's bits over the bits a
+    symbol carries; consecutive runs inside a block) — its median, 99th percentile and worst against
+    the packets' mean ``evm_db``.  The mean is what the table's floor reads; a codeword is decoded
+    on its own run."""
+    from .ay import coding
+    if sim.cfg.waveform != "ay_sc":
+        raise ValueError("a block profile is the single-carrier waveform's")
+    rng = np.random.default_rng(sim.cfg.seed)
+    errs = []
+    for _ in range(int(n_packets)):
+        ref, frame = sim.transmit(rng)
+        y, _, _ = sim.impair(frame.x, rng, None)
+        res = sim.receive(y, ref, None, keep_symbols=True)
+        tx = np.asarray(ref.symbols)
+        errs.append(np.abs(np.asarray(res.eq_symbols) - tx) ** 2 / np.mean(np.abs(tx) ** 2))
+    e = np.concatenate(errs)                                # (blocks, data symbols per block)
+    d = int(e.shape[1])
+    run = int(coding.ay_code(sim).n // int(np.log2(sim.mcs.order)))
+    runs = np.stack([e[:, i:i + run].mean(axis=1) for i in range(0, d - run + 1, run)], axis=1)
+    db = lambda p: float(10 * np.log10(p))                                   # noqa: E731
+    pos = e.mean(axis=0)
+    return {"packets": int(n_packets), "blocks": int(e.shape[0]), "data_per_block": d, "run_symbols": run,
+            "evm_db": db(e.mean()), "by_eighth_db": [db(pos[i * d // 8:(i + 1) * d // 8].mean()) for i in range(8)],
+            "run_median_db": db(np.median(runs)), "run_p99_db": db(np.quantile(runs, 0.99)),
+            "run_max_db": db(runs.max())}
+
+
+def _sc_profile_job(job: tuple) -> dict:
+    cfg, fe_cfg, n_packets, chain = job
+    sim = LINKS[chain](Mmw60Config.from_dict(cfg), Frontend60.from_config(Mmw60Config.from_dict(fe_cfg)))
+    return sc_block_profile(sim, n_packets)
+
+
 def build_ay(fe_cfg: Mmw60Config | None = None, quick: bool = False, jobs: int = 1, progress=None, cache_dir=None,
              chain: str = "calibrated", waveforms=None) -> dict:
     """The table's decoder cap of the two 802.11ay rows (``compare.evaluate_ay``: ``dec_mcs_cal``,
@@ -554,13 +594,28 @@ def build_ay(fe_cfg: Mmw60Config | None = None, quick: bool = False, jobs: int =
             for name, f in (("screen", fe_cfg), ("screen_lo_off", lo_off(fe_cfg))):
                 if name == "screen" or fe_cfg.lo.phase_noise.enabled:
                     screens.append((c, name, (cfg.to_dict(), f.to_dict(), rep["header"]["screen_packets"], chain)))
+    # the single-carrier row at its cap: where in the block the error sits, on the same two front ends
+    profiles = []
+    for s, row in zip(sch, rows):
+        row["block_profile"] = None
+        if s.waveform == "ay_sc" and row["cap"] is not None:
+            row["block_profile"] = {"mcs": int(row["cap"]), "lo_on": None, "lo_off": None}
+            cfg = ay_config(s.cfg, row["cap"])
+            for name, f in (("lo_on", fe_cfg), ("lo_off", lo_off(fe_cfg))):
+                if name == "lo_on" or fe_cfg.lo.phase_noise.enabled:
+                    profiles.append((row["block_profile"], name,
+                                     (cfg.to_dict(), f.to_dict(), 2 if quick else SC_PROFILE_PACKETS, chain)))
     if jobs > 1:
         with ProcessPoolExecutor(max_workers=jobs) as pool:
             done = list(pool.map(_ay_screen_job, [x[2] for x in screens]))
+            shapes = list(pool.map(_sc_profile_job, [x[2] for x in profiles]))
     else:
         done = [_ay_screen_job(x[2]) for x in screens]
+        shapes = [_sc_profile_job(x[2]) for x in profiles]
     for (c, name, _), d in zip(screens, done):
         c[name] = d
+    for (target, name, _), d in zip(profiles, shapes):
+        target[name] = d
     say("screen", rows)
     by_label = {s.label: s for s in sch}
     specs = []
@@ -634,17 +689,26 @@ def summary(rep: dict) -> dict:
             "floor_eq_minus_tail_db": span(under)}
 
 
-def accepted(rep: dict) -> dict:
+def accepted(rep: dict, *more: dict) -> dict:
     """A full-size report in the shape of data/spec: derived.decoder_cap_per_check
     (``compare.PER_CHECK_KEY``) — per row the floor the check ran on, the table's cap and its
     threshold, and what the PER says of that cap, every figure at the two decimals example 17 prints.
-    ``compare.per_checked_cap`` reads the entry to mark the table's column."""
-    if rep["header"]["quick"]:
-        raise ValueError("a quick report's numbers mean nothing; the entry is the full-size run's")
+    ``compare.per_checked_cap`` reads the entry to mark the table's column.  Further reports
+    (``more``: example 18's 11ac rows after example 17's 11be rows) add their rows to the same
+    entry; all of them are the calibrated chains' check under one margin."""
+    for r in (rep, *more):
+        if r["header"]["quick"]:
+            raise ValueError("a quick report's numbers mean nothing; the entry is the full-size run's")
+        if r["header"].get("chain", "calibrated") != "calibrated":
+            raise ValueError("the entry is the calibrated chains' check")
+        if r["header"]["cap_margin_db"] != rep["header"]["cap_margin_db"]:
+            raise ValueError("the reports were run under different margins")
 
     def two(v):
         return None if v is None else float(f"{v:.2f}")
-    rows = rep["rows"]
+    rows = [row for r in (rep, *more) for row in r["rows"]]
+    if len({row["label"] for row in rows}) != len(rows):
+        raise ValueError("a row is in two of the reports")
     ci = [r["margin_measured_ci_db"] or [None, None] for r in rows]
     return {"label": [r["label"] for r in rows],
             "floor_db": [two(r["floor_db"]) for r in rows],
@@ -659,8 +723,58 @@ def accepted(rep: dict) -> dict:
             "margin_db": float(rep["header"]["cap_margin_db"])}
 
 
+def accepted_ay(rep: dict) -> dict:
+    """A full-size ``build_ay`` report in the shape of data/spec: derived.ay_decoder_cap_per_check
+    (``compare.AY_PER_CHECK_KEY``) — per row the table's cap, the floor and threshold it was read
+    from, what the PER says of it (packets lost with no noise; where swept, its equivalent floor and
+    how far that clears the line) and the fastest MCS the PER carries with that MCS's own reading.
+    Every figure at the two decimals example 18 prints; ``compare.ay_per_checked_cap`` reads it."""
+    if rep["header"]["quick"]:
+        raise ValueError("a quick report's numbers mean nothing; the entry is the full-size run's")
+    if rep["header"]["chain"] != "calibrated":
+        raise ValueError("the entry is the calibrated chains' check")
+
+    def two(v):
+        return None if v is None else float(f"{v:.2f}")
+
+    def ends(c):
+        lo, hi = c["margin_measured_ci_db"] or [None, None]
+        return two(lo), two(hi)
+    out = {k: [] for k in ("label", "cap", "floor_db", "threshold_db", "lost_no_noise", "floor_eq_db", "over_line_db",
+                           "over_line_low_db", "over_line_high_db", "verdict", "cap_per", "cap_per_rate_mbps",
+                           "cap_per_over_line_db", "cap_per_over_line_low_db", "cap_per_over_line_high_db",
+                           "cap_per_verdict")}
+    for r in rep["rows"]:
+        c = r["checks"][0]                                     # the table's cap: the ladder starts there
+        if c["mcs"] != r["cap"]:
+            raise ValueError(f"{r['label']}: the first check is MCS{c['mcs']}, the table's cap MCS{r['cap']}")
+        p = next((x for x in r["checks"] if x["mcs"] == r["cap_per"]), None)
+        out["label"].append(r["label"])
+        out["cap"].append(int(r["cap"]))
+        out["floor_db"].append(two(c["floor_db"]))
+        out["threshold_db"].append(float(c["threshold_db"]))
+        out["lost_no_noise"].append(int(c["screen"]["errors"]))
+        out["floor_eq_db"].append(two(c["floor_eq_db"]))
+        out["over_line_db"].append(two(c["margin_measured_db"]))
+        lo, hi = ends(c)
+        out["over_line_low_db"].append(lo)
+        out["over_line_high_db"].append(hi)
+        out["verdict"].append(c["verdict"])
+        out["cap_per"].append(None if p is None else int(p["mcs"]))
+        out["cap_per_rate_mbps"].append(None if p is None else two(p["rate_mbps"]))
+        out["cap_per_over_line_db"].append(None if p is None else two(p["margin_measured_db"]))
+        lo, hi = ends(p) if p is not None else (None, None)
+        out["cap_per_over_line_low_db"].append(lo)
+        out["cap_per_over_line_high_db"].append(hi)
+        out["cap_per_verdict"].append(None if p is None else p["verdict"])
+    out["packets_no_noise"] = int(rep["header"]["screen_packets"])
+    out["margin_db"] = float(rep["header"]["cap_margin_db"])
+    return out
+
+
 __all__ = ["TARGET", "GRID_DB", "QUICK_GRID_DB", "PACKETS", "ERRORS", "REFINE_ERRORS", "REFINE_MAX_PACKETS",
            "STANDARD", "SPREAD_PACKETS", "symbol_spread", "spreads", "reference_config", "lo_off", "required_snr_db",
            "equivalent_floor_db", "schemes", "curve_specs", "table_rows", "header", "build", "summary", "accepted",
            "LINKS", "AY_SCREEN_PACKETS", "AY_LADDER", "AY_SWEEPS", "raw_floor_db", "over_line", "build_channel",
-           "ay_schemes", "ay_config", "build_ay"]
+           "ay_schemes", "ay_config", "build_ay", "accepted_ay", "SC_PROFILE_PACKETS",
+           "sc_block_profile"]

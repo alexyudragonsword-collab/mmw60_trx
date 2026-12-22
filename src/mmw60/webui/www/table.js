@@ -69,6 +69,7 @@ function homeRow(x, ctx) {
   let capM = "";
   if (!ay && S.basis === "conf" && !nil(r.td_cal_evm_db)) capM = svf("max_mcs_cal_td", `<span data-cap-measured>${T("实跑底板", "measured floor")} <b>${mcs(r.max_mcs_cal_td)}</b></span>`);
   else if (!ay && S.basis === "dec" && !nil(r.td_cal_evm_db)) capM = svf("dec_mcs_cal_td", `<span data-cap-measured>${T("实跑底板", "measured floor")} <b>${esc(r.dec_cap_cal_td_display || "—")}</b></span>${r.dec_cal_td_per_verdict ? " · " + perMark(r.dec_mcs_cal_td_per, r.dec_cal_td_per_verdict, r.dec_cal_td_per_margin_db, r.dec_cal_td_per_margin_ci_db, d.dec_cal_td_per_margin_db) : ""}`);
+  else if (ay && S.basis === "dec" && cal && r.dec_cal_per_verdict) capM = svf("dec_mcs_cal_per", perMark(r.dec_mcs_cal_per, r.dec_cal_per_verdict, r.dec_cal_per_margin_db, r.dec_cal_per_margin_ci_db, d.dec_cal_per_margin_db, r.dec_cal_per_lost));
   const rd = ay ? 0 : d.rate_mbps;
   let rateS = "";
   if (nil(m.rate)) rateS = T("够不到任何一档", "reaches no MCS");

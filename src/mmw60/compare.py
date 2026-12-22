@@ -198,7 +198,17 @@ def evaluate_ay(s: Scheme, fe: Frontend60, coeffs: PowerCoefficients | None = No
            "dec_mcs": None if d_raw is None else d_raw.mcs, "dec_mcs_cal": None if d_cal is None else d_cal.mcs,
            "dec_rate_mbps": None if d_raw is None else d_raw.rate_bps(cfg.ay.gi) / 1e6,
            "dec_rate_cal_mbps": None if d_cal is None else d_cal.rate_bps(cfg.ay.gi) / 1e6,
-           "power_dec": None, "power_dec_cal": None}
+           "power_dec": None, "power_dec_cal": None,
+           # the calibrated decoder cap as the stored PER check reads it (example 18 part B), beside the
+           # column, as on the be rows: None wherever this is not the chain that was checked
+           "dec_mcs_cal_per": None, "dec_rate_cal_per_mbps": None, "dec_cal_per_verdict": None,
+           "dec_cal_per_margin_db": None, "dec_cal_per_margin_ci_db": None, "dec_cal_per_lost": None}
+    per = ay_per_checked_cap(s.label, out["dec_mcs_cal"], None if d_cal is None else cald[d_cal.tone_order], dec_margin)
+    if per is not None:
+        out.update(dec_mcs_cal_per=per["mcs"], dec_rate_cal_per_mbps=per["rate_mbps"],
+                   dec_cal_per_verdict=per["verdict"], dec_cal_per_margin_db=per["over_line_db"],
+                   dec_cal_per_margin_ci_db=None if per["over_line_ci_db"] is None else list(per["over_line_ci_db"]),
+                   dec_cal_per_lost=[per["lost"], per["packets"]])
     if fe.eirp is not None and fe.pa_enabled:
         out["eirp"] = fe.eirp.check(fe.target_pout_dbm(), fe.antenna_gain_dbi)
     for key, c in (("power_raw", c_raw), ("power_cal", c_cal), ("power_dec", d_raw), ("power_dec_cal", d_cal)):
@@ -408,6 +418,41 @@ def per_checked_cap(label: str, td_cal_evm_db: float | None, cap_flat: int | Non
     return {"mcs": int(v["cap_per"][i]), "over_line_db": float(v["over_line_db"][i]),
             "over_line_ci_db": (v["over_line_low_db"][i], v["over_line_high_db"][i]),
             "floor_eq_db": float(v["floor_eq_db"][i]), "verdict": v["verdict"][i]}
+
+
+#: the two 802.11ay rows' decoder caps checked by PER (example 18 part B; ``capcheck.accepted_ay``)
+AY_PER_CHECK_KEY = "derived.ay_decoder_cap_per_check"
+
+
+def ay_per_checked_cap(label: str, cap: int | None, floor_db: float | None,
+                       dec_margin_db: float | None = None) -> dict | None:
+    """What example 18's PER check says of an 802.11ay row's decoder cap over its calibrated chain
+    (data/spec: derived.ay_decoder_cap_per_check), or None where it does not speak for this chain:
+    the same conditions as ``per_checked_cap`` — the label, the cap asked about, the floor it was
+    read from (at the cap's constellation, within ``PER_CHECK_FLOOR_TOL_DB``) and the rule's margin.
+
+    ``verdict`` is the table's cap's: "error floor" where its packets are lost with no noise at
+    all (``lost`` of ``packets``; no crossing to read, ``over_line_db`` None), else the be rows'
+    words.  ``mcs`` is the fastest MCS the PER carries, read at that MCS (``mcs_over_line_db``)."""
+    if cap is None or floor_db is None:
+        return None
+    v = spec.value(AY_PER_CHECK_KEY)
+    if label not in v["label"]:
+        return None
+    i = v["label"].index(label)
+    margin = spec.value("assumed.decoder_cap_margin_db") if dec_margin_db is None else dec_margin_db
+    if (abs(float(floor_db) - v["floor_db"][i]) > PER_CHECK_FLOOR_TOL_DB + 1e-9 or int(cap) != v["cap"][i]
+            or float(margin) != v["margin_db"]):
+        return None
+    return {"mcs": v["cap_per"][i], "rate_mbps": v["cap_per_rate_mbps"][i], "verdict": v["verdict"][i],
+            "over_line_db": v["over_line_db"][i],
+            "over_line_ci_db": (None if v["over_line_low_db"][i] is None
+                                else (v["over_line_low_db"][i], v["over_line_high_db"][i])),
+            "lost": int(v["lost_no_noise"][i]), "packets": int(v["packets_no_noise"]),
+            "mcs_over_line_db": v["cap_per_over_line_db"][i],
+            "mcs_over_line_ci_db": (None if v["cap_per_over_line_low_db"][i] is None
+                                    else (v["cap_per_over_line_low_db"][i], v["cap_per_over_line_high_db"][i])),
+            "mcs_verdict": v["cap_per_verdict"][i]}
 
 
 def evaluate_scheme(s: Scheme, fe: Frontend60, coeffs: PowerCoefficients | None = None,

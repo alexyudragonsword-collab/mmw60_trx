@@ -105,6 +105,23 @@ def main(argv=None) -> int:
               f"(assumed.mcs_evm_margin_db), the passing MCS with the highest rate; Mb/s and pJ/bit at the calibrated "
               f"cap, no decoder counted; 'at limit' = the calibrated cap with no margin, example 15's reading; "
               f"per constellation and back-off: example 15)")
+        # the decoder's cap of the two rows and, beside it, what the stored PER check says of it
+        for r in rep["ay_rows"]:
+            cap = "—" if r["dec_mcs_cal"] is None else f"MCS{r['dec_mcs_cal']} {r['dec_rate_cal_mbps']:.0f} Mb/s"
+            if r["dec_cal_per_verdict"] is None:
+                mark = "not swept on this chain"
+            else:
+                lost, sent = r["dec_cal_per_lost"]
+                line = ("" if r["dec_cal_per_margin_db"] is None else
+                        f", {r['dec_cal_per_margin_db']:+.2f} dB over its line "
+                        f"[{r['dec_cal_per_margin_ci_db'][0]:+.2f}, {r['dec_cal_per_margin_ci_db'][1]:+.2f}]")
+                mark = (f"{r['dec_cal_per_verdict']}{line}" + (f", {lost}/{sent} packets lost with no noise" if lost else "")
+                        + f"; by PER MCS{r['dec_mcs_cal_per']} {r['dec_rate_cal_per_mbps']:.0f} Mb/s")
+            print(f"{r['label']:<44} decoder cap on the calibrated chain {cap}; PER check: {mark}")
+        print(f"(decoder cap = the fastest MCS whose floor sits {r0['dec_margin_db']:g} dB under the noise its measured "
+              f"threshold tolerates; PER check = example 18 part B, stored (data/spec: {compare.AY_PER_CHECK_KEY}), a "
+              "mark beside the cap as on the be rows of section 4b: the cap, its rate and pJ/bit stay the EVM floor's "
+              "reading)")
         # the be rows on the same footing (ROADMAP A3, 2026-12-05): each on its calibrated chain read the
         # way the ay rows are -- the row's waveform, flat, no noise, on the chains wifitrx's sequence
         # calibrated at the preset back-off (no DPD); topology A's chip calibrates as its chains are

@@ -109,10 +109,12 @@ const signed = (v, d) => (nil(v) ? "—" : (v > 0 ? "+" : "") + fx(v, d));
  * are the page's; an unknown verdict is shown as it came. */
 const PER_VERDICT = { "holds": ["站得住", "holds"], "on the line": ["压线", "on the line"], "does not hold": ["站不住", "does not hold"],
   "no crossing": ["没有交点", "no crossing"], "error floor": ["无噪声也丢包", "packets lost with no noise"] };
-function perMark(cap, verdict, margin, ci, digits) {
+function perMark(cap, verdict, margin, ci, digits, lost) {
   if (nil(verdict)) return "";
   const w = PER_VERDICT[verdict], iv = ci ? ` [${signed(ci[0], digits)}, ${nil(ci[1]) ? "—" : signed(ci[1], digits)}]` : "";
-  return `<span class="per" data-per-verdict="${esc(verdict)}">${T("PER 复核", "by PER")} <b>${mcs(cap)}</b> <span class="${verdict === "holds" ? "ok" : "dg"}">${w ? T(...w) : esc(verdict)}</span>${nil(margin) ? "" : ` <span class="mut">${T("离线", "over its line")} ${signed(margin, digits)} dB${iv}</span>`}</span>`;
+  /* lost = [packets lost, packets sent] with no noise at the table's cap: shown where any were */
+  const gone = lost && lost[0] > 0 ? ` <span class="mut" data-per-lost>${plain(lost[0])}/${plain(lost[1])}</span>` : "";
+  return `<span class="per" data-per-verdict="${esc(verdict)}">${T("PER 复核", "by PER")} <b>${mcs(cap)}</b> <span class="${verdict === "holds" ? "ok" : "dg"}">${w ? T(...w) : esc(verdict)}</span>${gone}${nil(margin) ? "" : ` <span class="mut">${T("离线", "over its line")} ${signed(margin, digits)} dB${iv}</span>`}</span>`;
 }
 /* a duration in seconds as a person reads it */
 function dur(s) { if (nil(s)) return "—"; s = Math.round(s); return s < 90 ? s + " s" : Math.floor(s / 60) + " min " + String(s % 60).padStart(2, "0") + " s"; }
