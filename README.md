@@ -19,7 +19,7 @@ python examples/13_liu2025_pa_share.py   # 原文平台用它自己的 ideal 曲
 python examples/14_liu2025_ideal_receiver_candidates.py   # 原文 ideal 16-QAM 门槛：信道 / 接收机候选逐项量，再看组合（4 核约 63 分钟，--cache 可分段）
 python examples/15_ay_on_the_shared_front_end.py   # 802.11ay 两种波形在共享前端上：PAPR、单开各项、底板与合规上限、同 PA 上 SC 对 OFDM 的回退与速率、校准链与逐项残差、速率 × 距离、多径（约 4.5 分钟）
 python examples/16_ay_sc_cfo_residual.py   # ay 单载波接收机的载波频偏估计残差按 SNR：估计器本身（白噪声）、加预设的 LO 相噪、整条校准链三行进条目 derived.ay_sc_cfo_residual_hz，旁列一阶公式与 CRB；另列不影响它的与没校准时影响它的各项（4 核机器上串行约 30 分钟；mmw60_trx#97，jcas60 发来）
-python examples/17_decoder_cap_on_calibrated_chains.py --jobs 4   # 同台表里校准链上的解码器上限用 PER 复核：11be 九行在表的前端、表的校准上各扫上限 MCS 与高一档，折回“等效底板”再判；旁列逐符号误差的尾巴与关 LO 相噪的对照（4 核约 @@WALL@@ 分钟，`--cache DIR` 可分段；`--lo-off --rows ...` 是关相噪的诊断）
+python examples/17_decoder_cap_on_calibrated_chains.py --jobs 4   # 同台表里校准链上的解码器上限用 PER 复核：11be 九行在表的前端、表的校准上各扫上限 MCS 与高一档，折回“等效底板”再判；旁列逐符号误差的尾巴与关 LO 相噪的对照（4 核约 85 分钟，`--cache DIR` 可分段；`--lo-off --rows ...` 是关相噪的诊断）
 python tools/vendor_check.py --strict --siblings wifi_trx_cal=/path/to/wifi_trx_cal
 ```
 
