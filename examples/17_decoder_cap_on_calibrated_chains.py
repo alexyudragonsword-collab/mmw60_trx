@@ -59,7 +59,7 @@ from mmw60 import ENGINE_BANNER, __version__, capcheck, spec       # noqa: E402
 from mmw60.config import zero_if_60ghz                             # noqa: E402
 
 
-def tag(key):
+def src_tag(key):
     src = spec.survey(key).source
     return f"{key} [{'survey, unverified' if src == 'survey' else src}]"
 
@@ -78,8 +78,13 @@ def _span(v, none="—"):
     return none if v is None else f"{v[0]:+.2f} … {v[1]:+.2f} dB"
 
 
-def print_header(h: dict, quick: bool) -> None:
+#: how a report's column reads in the text (``header["chain"]``; example 18 prints the raw one)
+CHAIN = {"calibrated": "calibrated chain", "raw": "chain as built (the table's uncalibrated column)"}
+
+
+def print_header(h: dict, quick: bool, tag: str = "") -> None:
     fe, src = h["frontend"], h["frontend_from"]
+    chain = CHAIN[h.get("chain", "calibrated")]
     which = ("table's front end" if fe["lo_phase_noise"] else
              "table's front end with the LO PHASE NOISE OFF — a diagnostic, not the table's rows")
     print(f"mmw60 {__version__}; {'QUICK' if quick else 'full'}; the comparison table's {h['standard']} rows on the "
@@ -87,16 +92,16 @@ def print_header(h: dict, quick: bool) -> None:
           f"{src['carrier_hz'] / 1e9:.2f} GHz, as example 04 builds it)")
     print("[spec] = read in the original, quoted in data/spec; [survey, unverified] = read from a search snippet "
           "only; [assumed] = this library's choice; [derived] = computed from entries")
-    print("\n== 1. what is checked ==")
+    print(f"\n== {tag}1. what is checked ==")
     print(f"front end (one instance for every row): PA {fe['pa']}, back-off {fe['obo_db']:g} dB from "
           f"{fe['obo_reference']}, Pout {fe['pout_dbm']:.1f} dBm; "
           + (f"LO IPN {fe['lo_ipn_dbc']:.1f} dBc" if fe["lo_phase_noise"] else "LO phase noise off"))
     print(f"the rule (frontend/grid.py::decoder_cap): the highest MCS whose ideal-chain threshold T "
           f"(data/spec/per_thresholds.yaml, PER {h['target_per']:g}) the floor clears by "
-          f"{h['cap_margin_db']:g} dB ({tag('assumed.decoder_cap_margin_db')}); the SNR it then needs is "
+          f"{h['cap_margin_db']:g} dB ({src_tag('assumed.decoder_cap_margin_db')}); the SNR it then needs is "
           f"-10 log10(10^(-T/10) - 10^(floor/10))")
-    print(f"the floor: mean EVM of {h['floor_packets']} packets on the calibrated chain, flat channel, no noise "
-          f"({tag('assumed.cal_td_packets')})")
+    print(f"the floor: mean EVM of {h['floor_packets']} packets on the {chain}, flat channel, no noise "
+          f"({src_tag('assumed.cal_td_packets')})")
     print("the check: coded packets on that same chain; equivalent floor = "
           "10 log10(10^(-T/10) - 10^(-SNR measured/10)), the noise term that would put the crossing where it was "
           "measured")
@@ -112,22 +117,32 @@ def print_header(h: dict, quick: bool) -> None:
           "the sweep)")
 
 
-def print_table(rows: list[dict]) -> None:
-    print("\n== 2. what the table says (example 04 §4b, right of the bar) ==")
-    print(f"{'row':<50} {'chains':<14} {'floor':>7} {'cap':>5} {'over its line':>13}   with the channel's tail")
+def print_table(rows: list[dict], tag: str = "", chain: str = "calibrated") -> None:
+    raw = chain == "raw"
+    print(f"\n== {tag}2. what the table says (example 04 §4b, "
+          + ("left of the bar) and the chains as built read as the calibrated ones are ==" if raw
+             else "right of the bar) =="))
+    last = "the table's own column (analytic sum / one packet)" if raw else "with the channel's tail"
+    print(f"{'row':<50} {'chains':<14} {'floor':>7} {'cap':>5} {'over its line':>13}   {last}")
     for r in rows:
         lo, hi = r["cap_with_tail_range"]
         tail = (f"floor {r['floor_with_tail_db']:.2f}, cap "
-                + (f"MCS{hi}" if lo == hi else f"MCS{lo}-{hi}") if abs(r["floor_with_tail_db"] - r["floor_db"]) >= 0.005
-                else "same")
+                + ("none" if hi is None else f"MCS{hi}" if lo == hi else f"MCS{lo}-{hi}")
+                if raw or abs(r["floor_with_tail_db"] - r["floor_db"]) >= 0.005 else "same")
         print(f"{r['label']:<50} {r['source']:<14} {r['floor_db']:7.2f} {'MCS' + str(r['cap']):>5} "
               f"{r['margin_db']:+10.2f} dB   {tail}")
-    print("chains: run_cal_at = wifitrx's sequence on the row's own chains; chip_as_built = topology A's chip, "
-          "calibrated as it is built.  'over its line' = how far the floor is under T + margin of the cap MCS.")
+    if raw:
+        print("chains: as_built = no calibration sequence run by this library (topology A's chip is calibrated as it "
+              "is built: the same chains as its calibrated column).  The cap is asked from the measured floor; "
+              "'over its line' = how far that floor is under T + margin of the cap MCS.")
+    else:
+        print("chains: run_cal_at = wifitrx's sequence on the row's own chains; chip_as_built = topology A's chip, "
+              "calibrated as it is built.  'over its line' = how far the floor is under T + margin of the cap MCS.")
 
 
-def print_rows(rows: list[dict]) -> None:
-    print("\n== 3. the packet error rate on the calibrated chains ==")
+def print_rows(rows: list[dict], tag: str = "", chain: str = "calibrated") -> None:
+    print(f"\n== {tag}3. the packet error rate on the " + ("chains as built ==" if chain == "raw"
+                                                           else "calibrated chains =="))
     print(f"{'row':<50} {'MCS':>4} {'T':>6} {'predicted':>9} {'measured':>9} {'interval':<16} {'meas-pred':>9} "
           f"{'eq. floor':>9} {'interval':<18} {'eq-EVM floor':>12}")
     for r in rows:
@@ -147,7 +162,7 @@ def print_rows(rows: list[dict]) -> None:
             sw = c["sweep"]
             print(f"  {r['label']} MCS{c['mcs']}: "
                   + " ".join(f"{s:g}:{e}/{n}" for s, e, n in zip(sw["snr_db"], sw["n_errors"], sw["n_packets"])))
-    print("\n== 4. the cap asked again from the equivalent floor of the cap MCS ==")
+    print(f"\n== {tag}4. the cap asked again from the equivalent floor of the cap MCS ==")
     print(f"{'row':<50} {'cap (table)':>11} {'eq. floor':>9} {'cap (PER)':>10} {'over its line':>13} {'interval':<16} "
           "verdict")
     for r in rows:
@@ -166,7 +181,7 @@ def print_rows(rows: list[dict]) -> None:
           "measured crossing's interval and the threshold's own (data/spec/per_thresholds.yaml, ci_db) corner to "
           "corner.  holds = the whole interval clears the line; on the line = it straddles the line; does not hold = "
           "none of it clears.  cap (PER) carries the crossing's interval only.")
-    print("\n== 5. the same chains' error, OFDM symbol by OFDM symbol (no noise, at the cap MCS) ==")
+    print(f"\n== {tag}5. the same chains' error, OFDM symbol by OFDM symbol (no noise, at the cap MCS) ==")
     print(f"{'row':<50} {'symbols':>7} {'tones':>6} {'EVM':>7} {'symbol std':>10} {'if white':>8} {'worst symbol':>12} "
           f"{'at 1 %':>7} {'eq. floor':>9} {'eq-EVM':>7} {'eq-1 %':>7}")
     for r in rows:
@@ -185,7 +200,7 @@ def print_rows(rows: list[dict]) -> None:
     print(f"equivalent floor between the EVM and the mean worst symbol: {len(s['between_mean_and_worst_symbol'])} of "
           f"{len(rows)} rows; equivalent floor less the worst symbol at 1 %: {_span(s['floor_eq_minus_tail_db'])}")
     if any(r.get("spread_lo_off") for r in rows):
-        print("\n== 6. the same reading with the LO phase noise off (the front end's one change) ==")
+        print(f"\n== {tag}6. the same reading with the LO phase noise off (the front end's one change) ==")
         print(f"{'row':<50} {'EVM':>7} {'symbol std':>10} {'worst symbol':>12} {'at 1 %':>7} {'1 %-EVM':>8}   "
               f"{'with the phase noise: 1 %-EVM':>29}")
         for r in rows:
@@ -196,6 +211,27 @@ def print_rows(rows: list[dict]) -> None:
         t = s["tail_over_evm_db"]
         print(f"worst symbol at 1 % over the EVM: {_span(t['lo_on'])} with the LO phase noise, {_span(t['lo_off'])} "
               "without.  Each row is calibrated again on the changed front end; the MCS is section 5's.")
+    print(f"\n== {tag}7. each symbol's error in two parts: one rotation of the whole symbol (the common phase the "
+          "pilots' estimate left), and the rest ==")
+    off = any(r.get("spread_lo_off") for r in rows)
+    print(f"{'row':<50} {'common':>7} {'rest':>7} {'rest std':>8} {'rest: 1 %-mean':>14} {'common in worst':>15}"
+          + (f"   {'LO off: common':>14} {'rest':>7} {'rest std':>8} {'rest: 1 %-mean':>14}" if off else ""))
+    for r in rows:
+        sp, no = r["spread"], r.get("spread_lo_off")
+        line = (f"{r['label']:<50} {sp['common_db']:7.2f} {sp['rest_db']:7.2f} {sp['rest_symbol_std_db']:5.2f} dB "
+                f"{sp['rest_worst_p99_db'] - sp['rest_db']:+14.2f} {100 * sp['worst_common_share']:13.1f} %")
+        if no:
+            line += (f"   {no['common_db']:14.2f} {no['rest_db']:7.2f} {no['rest_symbol_std_db']:5.2f} dB "
+                     f"{no['rest_worst_p99_db'] - no['rest_db']:+14.2f}")
+        print(line)
+    p = s["parts"]
+    print("common, rest = the two parts' mean power (dB; they add up to section 5's EVM); rest std = the scatter of "
+          "one symbol's rest; rest: 1 %-mean = the worst symbol's rest at the 99th percentile of the packets over "
+          "the rest's mean; common in worst = the common part's share of the error in the packets' worst symbols.")
+    print(f"the rest's tail over its mean: {_span(p['rest_tail_db']['lo_on'])} with the LO phase noise, "
+          f"{_span(p['rest_tail_db']['lo_off'])} without; the common part in the worst symbols: "
+          + ("—" if p["worst_common_share"] is None else
+             f"{100 * p['worst_common_share'][0]:.1f} … {100 * p['worst_common_share'][1]:.1f} %"))
     print("\nequivalent floor - EVM floor: "
           + "; ".join(f"at the {'cap MCS' if k == 'cap' else 'MCS above'} "
                       + ("—" if v is None else f"{v[0]:+.2f} … {v[1]:+.2f} dB") for k, v in g.items()))
@@ -203,22 +239,23 @@ def print_rows(rows: list[dict]) -> None:
 
 
 class Printer:
-    def __init__(self, quick: bool):
-        self.quick = quick
+    def __init__(self, quick: bool, tag: str = ""):
+        self.quick, self.tag, self.chain = quick, tag, "calibrated"
 
     def __call__(self, section, value):
         if section == "header":
-            print_header(value, self.quick)
+            self.chain = value.get("chain", "calibrated")
+            print_header(value, self.quick, self.tag)
         elif section == "table":
-            print_table(value)
+            print_table(value, self.tag, self.chain)
         elif section == "rows":
-            print_rows(value)
+            print_rows(value, self.tag, self.chain)
         sys.stdout.flush()
 
 
-def print_report(rep: dict, quick: bool = False) -> None:
+def print_report(rep: dict, quick: bool = False, tag: str = "") -> None:
     """Print a finished report (``build``'s return value, or that dict read back from JSON)."""
-    out = Printer(quick)
+    out = Printer(quick, tag)
     out("header", rep["header"])
     out("table", rep["rows"])
     out("rows", rep["rows"])

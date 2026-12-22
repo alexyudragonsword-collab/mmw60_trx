@@ -30,6 +30,14 @@ class CurveSpec:
     #: *calibrated* chains (``compare.calibrated_link``, flat channel) under that front end,
     #: as the comparison table reads its calibrated floor; None = ``LinkSim(cfg)`` as always
     calibrated_on: Mmw60Config | None = None
+    #: with ``calibrated_on``: which chains under that front end — "calibrated", or "raw"
+    #: (``compare.raw_link``: the chains as built, the table's uncalibrated column) — and whether
+    #: the row keeps its own channel instead of the flat one
+    chain: str = "calibrated"
+    keep_channel: bool = False
+    #: the packet a point runs: None = the link's own (``LinkSim.packet``); "ay_coded" = one coded
+    #: 802.11ay PSDU (``ay.coding.sweep_packet``, the hook the ay thresholds were measured with)
+    packet: str | None = None
 
 
 def _run(spec_dict: dict) -> dict:
@@ -38,16 +46,25 @@ def _run(spec_dict: dict) -> dict:
     if spec_dict.get("calibrated_on") is not None:
         # built in the worker: chains do not cross a process boundary, and the calibration is
         # deterministic (the same sequence the table ran)
-        from ..compare import calibrated_link
+        from ..compare import calibrated_link, raw_link
         from ..frontend import Frontend60
-        sim = calibrated_link(cfg, Frontend60.from_config(Mmw60Config.from_dict(spec_dict["calibrated_on"])))
+        link = {"calibrated": calibrated_link, "raw": raw_link}[spec_dict.get("chain", "calibrated")]
+        sim = link(cfg, Frontend60.from_config(Mmw60Config.from_dict(spec_dict["calibrated_on"])),
+                   flat=not spec_dict.get("keep_channel", False))
         if sim is None:
             raise ValueError(f"{spec_dict['name']}: this row has no calibrated chain")
         cfg = sim.cfg
+    packet = None
+    if spec_dict.get("packet") == "ay_coded":
+        from ..ay import coding
+        packet = coding.sweep_packet
+    elif spec_dict.get("packet") is not None:
+        raise ValueError(f"{spec_dict['name']}: unknown packet {spec_dict['packet']!r}")
     sw = per_sweep(cfg, spec_dict["snr_db"], spec_dict["max_packets"],
                    spec_dict["min_errors"], spec_dict["stop_below"],
                    refine_errors=spec_dict.get("refine_errors", 0),
-                   refine_max_packets=spec_dict.get("refine_max_packets", 0), target=spec_dict["target"], sim=sim)
+                   refine_max_packets=spec_dict.get("refine_max_packets", 0), target=spec_dict["target"], sim=sim,
+                   packet=packet)
     return {"name": spec_dict["name"], "tags": spec_dict["tags"], "cfg": spec_dict["cfg"],
             "sweep": sw, "snr_at_target": snr_at_per(sw, spec_dict["target"]),
             "ci": snr_at_per_ci(sw, spec_dict["target"])}
@@ -92,6 +109,9 @@ def run_curves(specs: list[CurveSpec], target: float = 1e-2, jobs: int = 1,
     for d, s in zip(todo, specs):
         if s.calibrated_on is not None:      # the key exists only where it is used: other curves' cache keys stay
             d["calibrated_on"] = s.calibrated_on.to_dict()
+        for key, default in (("chain", "calibrated"), ("keep_channel", False), ("packet", None)):
+            if getattr(s, key) != default:
+                d[key] = getattr(s, key)
     run = _run
     if cache_dir is not None:
         cache_dir = Path(cache_dir)

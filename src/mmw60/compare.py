@@ -550,24 +550,45 @@ def calibrated_run(cfg: Mmw60Config, fe: Frontend60):
                       standard=cfg.phy.standard, obo_db=fe.obo_db if fe.pa_enabled else None, with_dpd=False)
 
 
-def calibrated_link(cfg: Mmw60Config, fe: Frontend60):
+def ay_calibration_config() -> Mmw60Config:
+    """The config the table calibrates the 802.11ay chain on: its first built ay row's (``build``:
+    one chain, one calibration, both ay rows)."""
+    return next(s.cfg for s in default_matrix() if s.status == "built" and s.waveform in AY_WAVEFORMS)
+
+
+def calibrated_link(cfg: Mmw60Config, fe: Frontend60, flat: bool = True):
     """The row's link on its calibrated chains, flat channel — the link ``calibrated_td`` reads its
     floor on, for whoever wants more than the EVM from it (the packet error rate:
     ``capcheck``).  Zero-IF rows: fresh chains through ``calibrated_run``; topology A: the chip's
-    chains, calibrated as they are built.  None where the row has no calibrated chain (the
-    behavioural front end, or a sequence that did not leave chains)."""
+    chains, calibrated as they are built; the 802.11ay rows: the chains of the table's one ay
+    calibration (``ay_calibration_config``).  None where the row has no calibrated chain (the
+    behavioural front end, or a sequence that did not leave chains).  ``flat=False`` keeps the
+    row's own channel (the calibration is the same: it never sees the channel)."""
     import copy
 
     from .sim.link import LinkSim
-    flat = dc.replace(cfg, channel=ChannelConfig(model="flat"))
+    c = dc.replace(cfg, channel=ChannelConfig(model="flat")) if flat else cfg
+    if cfg.waveform in AY_WAVEFORMS:
+        from .calcheck import run_cal_ay
+        run = run_cal_ay(fe, ay_calibration_config())
+        return None if run.chains is None else LinkSim(c, frontend=fe, chains=copy.deepcopy(run.chains[:2]))
     if cfg.topology == "if_extender":
-        return LinkSim(flat, frontend=fe)
+        return LinkSim(c, frontend=fe)
     if cfg.frontend.model != "zero_if_chain":
         return None
     run = calibrated_run(cfg, fe)
     if run.chains is None:
         return None
-    return LinkSim(flat, frontend=fe, chains=copy.deepcopy(run.chains[:2]))
+    return LinkSim(c, frontend=fe, chains=copy.deepcopy(run.chains[:2]))
+
+
+def raw_link(cfg: Mmw60Config, fe: Frontend60, flat: bool = True):
+    """The row's link on its chains as they are built, under the shared front end: the link the
+    table's uncalibrated column reads (``evaluate_scheme``'s time-domain check, ``evaluate_ay``'s raw
+    floor).  Topology A's chip is calibrated as it is built, so this is ``calibrated_link``'s link
+    there."""
+    from .sim.link import LinkSim
+    return LinkSim(dc.replace(cfg, channel=ChannelConfig(model="flat")) if flat else cfg, frontend=fe)
 
 
 def calibrated_td(row: Row, cfg: Mmw60Config, fe: Frontend60, coeffs, phy, plan_ok,

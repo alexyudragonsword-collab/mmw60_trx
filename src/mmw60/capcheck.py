@@ -36,6 +36,15 @@ The sweep runs on a flat channel, so what it checks is the cap *without* the
 channel's tail beyond the guard interval (``dec_mcs_cal_td_flat``); the two
 rows where that tail moves the floor (1.28 and 2.56 GHz) are marked, and the
 tail stays what it was: an analytic term (ROADMAP A3).
+
+Example 18 (``examples/18_decoder_cap_coverage.py``) takes the same check to
+what example 17 leaves out: the 11ac rows (``build(standard="11ac")``), the
+table's uncalibrated column (``chain="raw"``: the chains as built, the cap
+asked from their own measured floor), the preset channel in place of the
+flat one (``build_channel``: the ideal chain and the calibrated one on that
+channel, so what the channel costs and what the chain costs on it are read
+apart), and the two 802.11ay rows (``build_ay``: coded PSDUs on the table's
+one ay calibration, down the MCS ladder from the table's cap).
 """
 from __future__ import annotations
 
@@ -69,6 +78,14 @@ REFINE_ERRORS, REFINE_MAX_PACKETS = 60, 3000
 SPREAD_PACKETS = 400
 #: the standard whose rows are checked (the rows whose cap sits within a dB of a line)
 STANDARD = "11be"
+#: the chains a check runs on: the table's calibrated column, or its uncalibrated one
+LINKS = {"calibrated": compare.calibrated_link, "raw": compare.raw_link}
+#: 802.11ay: coded PSDUs with no noise at each MCS of the ladder (an error floor shows here before
+#: any sweep), how far down the ladder from the table's cap they are read, and how many of the
+#: MCS that pass (fewer packet errors than the target) are then swept
+AY_SCREEN_PACKETS = 400
+AY_LADDER = 8
+AY_SWEEPS = 3
 
 
 def reference_config() -> Mmw60Config:
@@ -106,47 +123,66 @@ def symbol_spread(sim, n_packets: int = SPREAD_PACKETS) -> dict:
     EVM scatters round it; ``white_std_db`` what that scatter would be were the error white noise
     of the same power (each symbol averages its data tones); ``worst_symbol_db`` the mean over
     packets of the worst symbol's error power, ``worst_symbol_p99_db`` that worst symbol at the
-    99th percentile of the packets (the packet a packet error rate of 1e-2 is decided on)."""
+    99th percentile of the packets (the packet a packet error rate of 1e-2 is decided on).
+
+    Each symbol's error is also split in two (2026-12-22): what one rotation of the whole symbol
+    takes out — the common phase the pilots' estimate left behind; the least-squares rotation,
+    angle(Σ eq·conj(tx)) — and the rest, which for a phase-noise error is the inter-carrier part.
+    ``common_db`` / ``rest_db`` are the two means (they add up to ``evm_db``), ``rest_symbol_std_db``
+    the scatter of one symbol's rest, ``rest_worst_p99_db`` the worst symbol's rest at the 99th
+    percentile of the packets, ``worst_common_share`` the share of the common part in the packets'
+    worst symbols (error power summed over the packets)."""
     if sim.cfg.rx.genie_csi:
         raise ValueError("symbol_spread reads the link's own channel estimate")
     rng = np.random.default_rng(sim.cfg.seed)
-    per_symbol, per_packet = [], []
+    per_symbol, per_packet, per_rest = [], [], []
     tones = 0
     for _ in range(int(n_packets)):
         ref, frame = sim.transmit(rng)
         y, _, _ = sim.impair(frame.x, rng, None)
         res = receive(y, frame, ref, sim.phy, sim.cfg.rx, True)
         tx = ref.symbols[:, ref.data_cols]
-        err = np.abs(res.eq_symbols[:, ref.data_cols] - tx) ** 2 / np.mean(np.abs(tx) ** 2)
+        eq = res.eq_symbols[:, ref.data_cols]
+        err = np.abs(eq - tx) ** 2 / np.mean(np.abs(tx) ** 2)
         per_symbol.append(err.mean(axis=1))
         per_packet.append(float(err.mean()))
         tones = int(err.shape[1])
+        # one rotation a symbol, the least-squares one; what is left of the error after it
+        rot = np.exp(-1j * np.angle(np.sum(eq * np.conj(tx), axis=1, keepdims=True)))
+        per_rest.append((np.abs(eq * rot - tx) ** 2 / np.mean(np.abs(tx) ** 2)).mean(axis=1))
     worst = [float(s.max()) for s in per_symbol]
     every = np.concatenate(per_symbol)
-    db = lambda p: float(10 * np.log10(p))                                  # noqa: E731
+    rest = np.concatenate(per_rest)
+    at_worst = [int(np.argmax(s)) for s in per_symbol]
+    worst_rest = float(sum(r[i] for r, i in zip(per_rest, at_worst)))
+    db = lambda p: float(10 * np.log10(p)) if p > 0 else -math.inf          # noqa: E731
     return {"packets": int(n_packets), "symbols_per_packet": int(per_symbol[0].size), "data_tones": tones,
             "evm_db": db(np.mean(per_packet)), "symbol_std_db": float(np.std(10 * np.log10(every))),
             "white_std_db": float(10 / math.log(10) / math.sqrt(tones)),
             "worst_symbol_db": db(np.mean(worst)), "worst_symbol_p99_db": db(np.quantile(worst, 0.99)),
-            "symbol_max_db": db(every.max()), "symbol_min_db": db(every.min())}
+            "symbol_max_db": db(every.max()), "symbol_min_db": db(every.min()),
+            "common_db": db(float(np.mean(every) - np.mean(rest))), "rest_db": db(float(np.mean(rest))),
+            "rest_symbol_std_db": float(np.std(10 * np.log10(rest))),
+            "rest_worst_p99_db": db(float(np.quantile([float(r.max()) for r in per_rest], 0.99))),
+            "worst_common_share": float(1.0 - worst_rest / sum(worst))}
 
 
 def _spread_job(job: tuple) -> dict:
     """One row's ``symbol_spread`` on its calibrated chains, from dicts: built where it runs, as a
     sweep's link is (``sim.curves._run``)."""
-    cfg, fe_cfg, n_packets = job
-    sim = compare.calibrated_link(Mmw60Config.from_dict(cfg), Frontend60.from_config(Mmw60Config.from_dict(fe_cfg)))
+    cfg, fe_cfg, n_packets, chain = job
+    sim = LINKS[chain](Mmw60Config.from_dict(cfg), Frontend60.from_config(Mmw60Config.from_dict(fe_cfg)))
     return symbol_spread(sim, n_packets)
 
 
 def spreads(rows: list[dict], sch: list, fe_cfg: Mmw60Config, n_packets: int = SPREAD_PACKETS,
-            jobs: int = 1) -> None:
+            jobs: int = 1, chain: str = "calibrated") -> None:
     """Each row's error symbol by symbol at its cap MCS, into the row: ``spread`` on the front end
     ``fe_cfg`` builds, ``spread_lo_off`` on the same one with the LO phase noise off (None where
     ``fe_cfg`` has none to switch off)."""
     by_label = {s.label: s for s in sch}
     names = [("spread", fe_cfg)] + ([("spread_lo_off", lo_off(fe_cfg))] if fe_cfg.lo.phase_noise.enabled else [])
-    todo = [(r, name, (_with_mcs(by_label[r["label"]].cfg, r["cap"]).to_dict(), cfg.to_dict(), int(n_packets)))
+    todo = [(r, name, (_with_mcs(by_label[r["label"]].cfg, r["cap"]).to_dict(), cfg.to_dict(), int(n_packets), chain))
             for r in rows for name, cfg in names]
     for r in rows:
         r["spread_lo_off"] = None
@@ -169,8 +205,10 @@ def _with_mcs(cfg: Mmw60Config, mcs: int) -> Mmw60Config:
     return dc.replace(cfg, phy=dc.replace(cfg.phy, mcs=int(mcs)))
 
 
-def curve_specs(rows: list[dict], sch: list, fe_cfg: Mmw60Config, quick: bool = False) -> list[CurveSpec]:
-    """Two sweeps per row: the cap MCS and the one above, the grid round each prediction."""
+def curve_specs(rows: list[dict], sch: list, fe_cfg: Mmw60Config, quick: bool = False,
+                chain: str = "calibrated") -> list[CurveSpec]:
+    """A sweep per check of each row (the cap MCS, and the one above where the row carries it), the
+    grid round each prediction."""
     by_label = {s.label: s for s in sch}
     out = []
     for r in rows:
@@ -180,7 +218,8 @@ def curve_specs(rows: list[dict], sch: list, fe_cfg: Mmw60Config, quick: bool = 
             kw = {} if quick else {"refine_errors": REFINE_ERRORS, "refine_max_packets": REFINE_MAX_PACKETS}
             out.append(CurveSpec(f"{r['label']} MCS{c['mcs']}", _with_mcs(by_label[r["label"]].cfg, c["mcs"]), grid,
                                  6 if quick else PACKETS, 2 if quick else ERRORS,
-                                 tags={"label": r["label"], "mcs": c["mcs"]}, calibrated_on=fe_cfg, **kw))
+                                 tags={"label": r["label"], "mcs": c["mcs"]}, calibrated_on=fe_cfg, chain=chain,
+                                 **kw))
     return out
 
 
@@ -192,26 +231,51 @@ def _check(standard: str, bandwidth_hz: float, mcs: int, floor_db: float) -> dic
             "predicted_snr_db": required_snr_db(t, floor_db)}
 
 
-def table_rows(sch: list, fe: Frontend60, progress=None) -> list[dict]:
-    """What the comparison table says of each row (``compare.build`` on the same instance): the
-    calibrated floor, the cap from it with and without the channel's tail, and the sweeps the
-    check will run.  Rows without a calibrated cap are left out."""
+def raw_floor_db(cfg: Mmw60Config, fe: Frontend60) -> float:
+    """The row's chains as built, read as the calibrated ones are (``compare.calibrated_td``): the
+    mean EVM of ``compare.cal_td_packets()`` packets, flat channel, no noise.  The table's own raw
+    reading is one packet (``td_evm_db``) under the worse of it and the analytic sum."""
+    from .sim.link import evm_at
+    flat = dc.replace(cfg, channel=dc.replace(cfg.channel, model="flat"))
+    return float(evm_at(flat, None, n_packets=compare.cal_td_packets(), frontend=fe)["evm_db"])
+
+
+def table_rows(sch: list, fe: Frontend60, progress=None, chain: str = "calibrated", above: bool = True,
+               skipped: list | None = None) -> list[dict]:
+    """What the comparison table says of each row (``compare.build`` on the same instance) and the
+    sweeps the check will run.  ``chain="calibrated"``: the calibrated floor and the cap from it
+    with and without the channel's tail.  ``chain="raw"``: the chains as built — the floor is
+    ``raw_floor_db``, the cap is asked from it, and "with the tail" holds the table's own raw column
+    (``dec_floor_db`` / ``dec_mcs``: the worse of the analytic sum and one packet).  Rows without a
+    cap are left out (and named in ``skipped``); ``above=False`` sweeps the cap MCS only."""
+    if chain not in LINKS:
+        raise ValueError(f"chain must be one of {sorted(LINKS)}")
     rep = compare.build(sch, fe, progress=progress)
+    by_label = {s.label: s for s in sch}
     m = float(spec.value("assumed.decoder_cap_margin_db"))
     out = []
     for r in rep["rows"]:
-        cap, floor = r["dec_mcs_cal_td_flat"], r["td_cal_evm_db"]
-        if cap is None or floor is None:
-            continue
         std, bw = r["standard"], r["base_bw_hz"]
+        if chain == "calibrated":
+            cap, floor, source = r["dec_mcs_cal_td_flat"], r["td_cal_evm_db"], r["td_cal_source"]
+            with_tail = (r["dec_floor_cal_td_db"], r["dec_mcs_cal_td"], r["dec_mcs_cal_td_range"])
+        else:
+            floor, source = raw_floor_db(by_label[r["label"]].cfg, fe), "as_built"
+            cap = decoder_cap(floor, std, bw)["mcs"]
+            with_tail = (r["dec_floor_db"], r["dec_mcs"], r["dec_mcs_range"])
+        if cap is None or floor is None:
+            if skipped is not None:
+                skipped.append({"label": r["label"], "floor_db": None if floor is None else float(floor)})
+            continue
         checks = [_check(std, bw, cap, floor)]
-        if cap + 1 <= MAX_MCS[std] and spec.per_threshold_db(std, bw, cap + 1) is not None:
+        if above and cap + 1 <= MAX_MCS[std] and spec.per_threshold_db(std, bw, cap + 1) is not None:
             checks.append(_check(std, bw, cap + 1, floor))
         out.append({"label": r["label"], "topology": r["topology"], "k": int(r["k"]), "base_bw_hz": float(bw),
-                    "bw_eff_hz": float(r["bw_eff_hz"]), "standard": std, "source": r["td_cal_source"],
-                    "floor_db": float(floor), "floor_with_tail_db": float(r["dec_floor_cal_td_db"]),
-                    "cap": int(cap), "cap_with_tail": r["dec_mcs_cal_td"],
-                    "cap_with_tail_range": list(r["dec_mcs_cal_td_range"]),
+                    "bw_eff_hz": float(r["bw_eff_hz"]), "standard": std, "source": source,
+                    "floor_db": float(floor), "floor_with_tail_db": float(with_tail[0]),
+                    "cap": int(cap), "cap_with_tail": with_tail[1],
+                    "cap_with_tail_range": list(with_tail[2]),
+                    "isi_db": r["terms_db"].get("isi"),
                     # how far the measured floor is over the cap's own line (positive = the cap holds)
                     "margin_db": float(-floor - (checks[0]["threshold_db"] + m)), "cap_margin_rule_db": m,
                     "checks": checks})
@@ -248,24 +312,33 @@ def _fill(row: dict, results: dict) -> None:
     if len(ends) == 2:
         # the interval's ends, the worse floor first: (low, high), as decoder_cap's own range is written
         row["cap_measured_range"] = [decoder_cap(e, std, bw)["mcs"] for e in (max(ends), min(ends))]
-    # how far the equivalent floor clears the cap's line, over both intervals at once: the measured
-    # crossing's and the threshold's own (the line moves with T, and so does the floor read back
-    # through it), corner to corner
-    low, high = row["margin_measured_db"], row["margin_measured_db"]
+    low, high, row["verdict"] = over_line(cap["threshold_db"], cap.get("threshold_ci_db"), cap["measured_ci_db"],
+                                          row["margin_measured_db"], m)
     if cap["measured_ci_db"] is not None:
-        corners = []
-        for t in (cap.get("threshold_ci_db") or [cap["threshold_db"]] * 2):
-            for snr in cap["measured_ci_db"]:
-                e = equivalent_floor_db(t, snr)                 # None: under the threshold, no floor at all
-                corners.append(math.inf if e is None else -e - (t + m))
-        low, high = float(min(corners)), float(max(corners))
         row["margin_measured_ci_db"] = [low, None if math.isinf(high) else high]
-    row["verdict"] = "holds" if low >= 0 else "on the line" if high >= 0 else "does not hold"
 
 
-def header(fe: Frontend60, fe_cfg: Mmw60Config, quick: bool) -> dict:
+def over_line(threshold_db: float, threshold_ci_db, measured_ci_db, margin_db: float, rule_margin_db: float) -> tuple:
+    """How far an equivalent floor clears a cap's line, over both intervals at once — the measured
+    crossing's and the threshold's own (the line moves with T, and so does the floor read back
+    through it), corner to corner: ``(low, high, verdict)``.  holds = the whole interval clears;
+    on the line = it straddles; does not hold = none of it clears."""
+    low, high = margin_db, margin_db
+    if measured_ci_db is not None:
+        corners = []
+        for t in (threshold_ci_db or [threshold_db] * 2):
+            for snr in measured_ci_db:
+                e = equivalent_floor_db(t, snr)                 # None: under the threshold, no floor at all
+                corners.append(math.inf if e is None else -e - (t + rule_margin_db))
+        low, high = float(min(corners)), float(max(corners))
+    return low, high, "holds" if low >= 0 else "on the line" if high >= 0 else "does not hold"
+
+
+def header(fe: Frontend60, fe_cfg: Mmw60Config, quick: bool, standard: str = STANDARD,
+           chain: str = "calibrated") -> dict:
     d = fe.describe()
-    return {"standard": STANDARD, "target_per": TARGET, "grid_db": list(GRID_DB), "packets": PACKETS, "errors": ERRORS,
+    return {"standard": standard, "chain": chain, "target_per": TARGET, "grid_db": list(GRID_DB),
+            "packets": PACKETS, "errors": ERRORS,
             "refine_errors": REFINE_ERRORS, "refine_max_packets": REFINE_MAX_PACKETS, "quick": bool(quick),
             "cap_margin_db": float(spec.value("assumed.decoder_cap_margin_db")),
             "floor_packets": compare.cal_td_packets(), "spread_packets": 4 if quick else SPREAD_PACKETS,
@@ -277,29 +350,253 @@ def header(fe: Frontend60, fe_cfg: Mmw60Config, quick: bool) -> dict:
 
 
 def build(sch: list | None = None, fe_cfg: Mmw60Config | None = None, quick: bool = False, jobs: int = 1,
-          progress=None, cache_dir=None, labels=None) -> dict:
+          progress=None, cache_dir=None, labels=None, standard: str = STANDARD, chain: str = "calibrated",
+          above: bool = True) -> dict:
     """The report: ``{"header": ..., "rows": [...]}``, JSON-safe.  ``progress(section, value)`` is
     called as each part is ready; ``labels`` picks rows by label; ``quick`` cuts every sweep to
     three thin points (the numbers then mean nothing); ``cache_dir`` keeps finished sweeps
     (``sim.curves.run_curves``).  ``fe_cfg`` other than the table's (``lo_off`` of it, say) checks
-    the rule on that front end: the rows' floors and caps are then that front end's own."""
+    the rule on that front end: the rows' floors and caps are then that front end's own.
+    ``standard`` picks the table's rows of that base, ``chain`` the column (``table_rows``),
+    ``above=False`` leaves out the sweep one MCS over the cap; ``skipped`` names the rows that have
+    no cap to check."""
     say = progress if progress is not None else (lambda section, value: None)
     fe_cfg = reference_config() if fe_cfg is None else fe_cfg
     fe = Frontend60.from_config(fe_cfg)
-    sch = schemes() if sch is None else sch
+    sch = schemes(standard) if sch is None else sch
     if labels is not None:
         sch = [s for s in sch if s.label in labels]
-    rep = {"header": header(fe, fe_cfg, quick), "rows": []}
+    rep = {"header": header(fe, fe_cfg, quick, standard, chain), "rows": [], "skipped": []}
     say("header", rep["header"])
-    rows = table_rows(sch, fe)
+    rows = table_rows(sch, fe, chain=chain, above=above, skipped=rep["skipped"])
     say("table", rows)
-    spreads(rows, sch, fe_cfg, 4 if quick else SPREAD_PACKETS, jobs)
-    specs = curve_specs(rows, sch, fe_cfg, quick)
+    spreads(rows, sch, fe_cfg, 4 if quick else SPREAD_PACKETS, jobs, chain)
+    specs = curve_specs(rows, sch, fe_cfg, quick, chain)
     res = run_curves(specs, TARGET, jobs, log=lambda line: say("curve", line), cache_dir=cache_dir)
     got = {(r["tags"]["label"], r["tags"]["mcs"]): r for r in res}
     for r in rows:
         _fill(r, got)
         rep["rows"].append(r)
+    say("rows", rep["rows"])
+    return rep
+
+
+# ---- the preset channel in place of the flat one (example 18) ------------------------------------
+
+def _reading(res: dict) -> dict:
+    ci = res.get("ci") or {}
+    return {"measured_snr_db": res["snr_at_target"],
+            "measured_ci_db": None if ci.get("lo_db") is None else [float(ci["lo_db"]), float(ci["hi_db"])],
+            "sweep": {k: res["sweep"][k] for k in ("snr_db", "per", "n_packets", "n_errors")}}
+
+
+def _grid(centre: float, quick: bool) -> list[float]:
+    return [round(centre + d, 2) for d in (QUICK_GRID_DB if quick else GRID_DB)]
+
+
+def _sweep_kw(quick: bool) -> dict:
+    kw = {"max_packets": 6 if quick else PACKETS, "min_errors": 2 if quick else ERRORS}
+    if not quick:
+        kw.update(refine_errors=REFINE_ERRORS, refine_max_packets=REFINE_MAX_PACKETS)
+    return kw
+
+
+def build_channel(sch: list | None = None, fe_cfg: Mmw60Config | None = None, quick: bool = False, jobs: int = 1,
+                  progress=None, cache_dir=None, labels=None, standard: str = STANDARD) -> dict:
+    """The calibrated column on the rows' own channel (the preset's, ``Mmw60Config.channel``)
+    instead of the flat one.  The table adds one term for it, the channel's tail beyond the guard
+    interval as noise (``compare.calibrated_decoder_floor_db``), and still reads the flat
+    thresholds.  Two sweeps a row at the table's cap MCS with that term (``dec_mcs_cal_td``):
+
+    - ``ideal``: the ideal chain on the channel.  Its crossing is the channel's own threshold
+      ``T_ch``; read back through the flat threshold it is the channel's equivalent floor, to set
+      against the table's tail term (``isi_db``);
+    - ``chain``: the calibrated chain on the channel.  Read back through the flat threshold it is
+      what the table's rule is asked about (``verdict``, against the cap's line); read back through
+      ``T_ch`` it is what the chain alone adds on this channel (``floor_eq_chain_db``).
+
+    The SNR is the received signal over the noise packet by packet (``LinkSim.impair``), so no
+    fading margin is in any of this."""
+    say = progress if progress is not None else (lambda section, value: None)
+    fe_cfg = reference_config() if fe_cfg is None else fe_cfg
+    fe = Frontend60.from_config(fe_cfg)
+    sch = schemes(standard) if sch is None else sch
+    if labels is not None:
+        sch = [s for s in sch if s.label in labels]
+    by_label = {s.label: s for s in sch}
+    rep = {"header": dict(header(fe, fe_cfg, quick, standard), channel="preset"), "rows": []}
+    say("header", rep["header"])
+    m = rep["header"]["cap_margin_db"]
+    rows, specs = [], []
+    for r in table_rows(sch, fe):
+        cap = r["cap_with_tail"]
+        if cap is None:
+            continue
+        cfg = _with_mcs(by_label[r["label"]].cfg, cap)
+        t = spec.per_threshold_db(r["standard"], r["base_bw_hz"], cap)
+        ci = spec.per_threshold_ci_db(r["standard"], r["base_bw_hz"], cap)
+        isi = r["isi_db"] if r["isi_db"] is not None and r["isi_db"] > compare.ABSENT_DB else None
+        row = {"label": r["label"], "k": r["k"], "standard": r["standard"], "base_bw_hz": r["base_bw_hz"],
+               "channel": dc.asdict(cfg.channel), "cap": int(cap), "threshold_db": float(t),
+               "threshold_ci_db": None if ci is None else [float(v) for v in ci],
+               "floor_flat_db": r["floor_db"], "isi_db": isi, "floor_db": r["floor_with_tail_db"],
+               "margin_db": float(-r["floor_with_tail_db"] - (t + m)),
+               "ideal": {"predicted_snr_db": float(t) if isi is None else required_snr_db(t, isi)},
+               "chain": {"predicted_snr_db": required_snr_db(t, r["floor_with_tail_db"])}}
+        rows.append(row)
+        on_chain = {"calibrated_on": fe_cfg, "keep_channel": True}
+        for name, c, kw in (("ideal", cfg.ideal(), {}), ("chain", cfg, on_chain)):
+            centre = row[name]["predicted_snr_db"]
+            specs.append(CurveSpec(f"{r['label']} MCS{cap} {name} on the channel", c,
+                                   _grid(t + 6.0 if centre is None else centre, quick),
+                                   tags={"label": r["label"], "what": name}, **_sweep_kw(quick), **kw))
+    say("table", rows)
+    res = run_curves(specs, TARGET, jobs, log=lambda line: say("curve", line), cache_dir=cache_dir)
+    got = {(x["tags"]["label"], x["tags"]["what"]): x for x in res}
+    for row in rows:
+        t = row["threshold_db"]
+        for name in ("ideal", "chain"):
+            row[name].update(_reading(got[(row["label"], name)]))
+            row[name]["floor_eq_db"] = equivalent_floor_db(t, row[name]["measured_snr_db"])
+            ci = row[name]["measured_ci_db"]
+            row[name]["floor_eq_ci_db"] = None if ci is None else [equivalent_floor_db(t, v) for v in ci]
+        ideal, chain = row["ideal"], row["chain"]
+        # what the chain adds on this channel: its crossing read back through the channel's own threshold
+        row["floor_eq_chain_db"] = (None if ideal["measured_snr_db"] is None
+                                    else equivalent_floor_db(ideal["measured_snr_db"], chain["measured_snr_db"]))
+        row["margin_measured_db"] = row["margin_measured_ci_db"] = None
+        row["verdict"] = "no crossing"
+        if chain["floor_eq_db"] is not None:
+            row["margin_measured_db"] = float(-chain["floor_eq_db"] - (t + m))
+            low, high, row["verdict"] = over_line(t, row["threshold_ci_db"], chain["measured_ci_db"],
+                                                  row["margin_measured_db"], m)
+            if chain["measured_ci_db"] is not None:
+                row["margin_measured_ci_db"] = [low, None if math.isinf(high) else high]
+        rep["rows"].append(row)
+    say("rows", rep["rows"])
+    return rep
+
+
+# ---- the two 802.11ay rows (example 18) ----------------------------------------------------------
+
+def ay_schemes() -> list:
+    return [s for s in compare.default_matrix() if s.status == "built" and s.waveform in compare.AY_WAVEFORMS]
+
+
+def ay_config(cfg: Mmw60Config, mcs: int) -> Mmw60Config:
+    """The row at ``mcs`` with a payload that holds a 4096-byte PSDU in whole codewords — the packet
+    the ay thresholds are measured with (``ay.coding.threshold_config``)."""
+    from .ay import coding
+    units = coding.threshold_config(int(mcs), waveform=cfg.waveform).ay.units
+    return dc.replace(cfg, ay=dc.replace(cfg.ay, mcs=int(mcs), units=units))
+
+
+def _ay_screen_job(job: tuple) -> dict:
+    """Coded PSDUs with no noise on one row's chains: an error floor is read here, before any sweep."""
+    from .ay import coding
+    cfg, fe_cfg, n_packets, chain = job
+    sim = LINKS[chain](Mmw60Config.from_dict(cfg), Frontend60.from_config(Mmw60Config.from_dict(fe_cfg)))
+    rng = np.random.default_rng(sim.cfg.seed)
+    got = [coding.sweep_packet(sim, None, rng) for _ in range(int(n_packets))]
+    evm = np.array([g[1] for g in got])
+    return {"packets": int(n_packets), "errors": int(sum(bool(g[0]) for g in got)),
+            "evm_db": float(10 * np.log10(np.mean(10 ** (evm / 10))))}
+
+
+def build_ay(fe_cfg: Mmw60Config | None = None, quick: bool = False, jobs: int = 1, progress=None, cache_dir=None,
+             chain: str = "calibrated", waveforms=None) -> dict:
+    """The table's decoder cap of the two 802.11ay rows (``compare.evaluate_ay``: ``dec_mcs_cal``,
+    or ``dec_mcs`` with ``chain="raw"``), by packet error rate on the table's own chains.
+
+    Down the row's MCS ladder from that cap (by rate, ``AY_LADDER`` deep), each MCS first sends
+    ``AY_SCREEN_PACKETS`` coded PSDUs with no noise — on the table's front end and on the same one
+    with the LO phase noise off (``lo_off``): a chain that loses packets with no noise at all has
+    no crossing to sweep.  The first ``AY_SWEEPS`` MCS that pass (fewer errors than the target) are
+    swept as the be rows are, and read back the same way: equivalent floor, how far it clears that
+    MCS's own line, verdict.  ``cap_per`` is the fastest swept MCS whose verdict is not "does not
+    hold" — measured at that MCS, where the be rows' is the cap MCS's equivalent floor asked again."""
+    from .ay import edmg
+    say = progress if progress is not None else (lambda section, value: None)
+    fe_cfg = reference_config() if fe_cfg is None else fe_cfg
+    fe = Frontend60.from_config(fe_cfg)
+    sch = [s for s in ay_schemes() if waveforms is None or s.waveform in waveforms]
+    m = float(spec.value("assumed.decoder_cap_margin_db"))
+    rep = {"header": dict(header(fe, fe_cfg, quick, "11ay", chain), screen_packets=4 if quick else AY_SCREEN_PACKETS,
+                          ladder=AY_LADDER, sweeps=AY_SWEEPS), "rows": []}
+    say("header", rep["header"])
+    # both rows, whichever are checked: the table calibrates the ay chain once, on its first ay row
+    table = {r["label"]: r for r in compare.build(ay_schemes(), fe)["ay_rows"]}
+    rows, screens = [], []
+    for s in sch:
+        t = table[s.label]
+        cap = t["dec_mcs_cal" if chain == "calibrated" else "dec_mcs"]
+        floors = {int(k): float(v) for k, v in t["floor_cal_db" if chain == "calibrated" else "floor_raw_db"].items()}
+        entries = {e.mcs: e for e in edmg.mcs_table(s.waveform)}
+        row = {"label": s.label, "waveform": s.waveform, "cap": cap, "occupied_bw_hz": float(t["occupied_bw_hz"]),
+               "floors_db": floors, "cap_margin_rule_db": m, "checks": []}
+        rows.append(row)
+        if cap is None:
+            continue
+        gi = s.cfg.ay.gi
+        ladder = sorted((e for e in entries.values() if e.rate_bps(gi) <= entries[cap].rate_bps(gi)
+                         and edmg.threshold_db(s.waveform, e.mcs, t["occupied_bw_hz"])[0] is not None),
+                        key=lambda e: (-e.rate_bps(gi), -e.mcs))[:2 if quick else AY_LADDER]
+        for e in ladder:
+            thr = float(edmg.threshold_db(s.waveform, e.mcs, t["occupied_bw_hz"])[0])
+            ci = spec.ay_per_threshold_ci_db(s.waveform, e.mcs)
+            floor = floors[e.tone_order]
+            c = {"mcs": int(e.mcs), "modulation": e.modulation, "code_rate": str(e.code_rate),
+                 "rate_mbps": float(e.rate_bps(gi) / 1e6), "tone_order": int(e.tone_order), "threshold_db": thr,
+                 "threshold_ci_db": None if ci is None else [float(v) for v in ci], "floor_db": floor,
+                 "table_margin_db": float(-floor - (thr + m)), "predicted_snr_db": required_snr_db(thr, floor)}
+            row["checks"].append(c)
+            cfg = ay_config(s.cfg, e.mcs)
+            for name, f in (("screen", fe_cfg), ("screen_lo_off", lo_off(fe_cfg))):
+                if name == "screen" or fe_cfg.lo.phase_noise.enabled:
+                    screens.append((c, name, (cfg.to_dict(), f.to_dict(), rep["header"]["screen_packets"], chain)))
+    if jobs > 1:
+        with ProcessPoolExecutor(max_workers=jobs) as pool:
+            done = list(pool.map(_ay_screen_job, [x[2] for x in screens]))
+    else:
+        done = [_ay_screen_job(x[2]) for x in screens]
+    for (c, name, _), d in zip(screens, done):
+        c[name] = d
+    say("screen", rows)
+    by_label = {s.label: s for s in sch}
+    specs = []
+    for row in rows:
+        passed = [c for c in row["checks"] if quick or c["screen"]["errors"] < TARGET * c["screen"]["packets"]]
+        for c in passed[:AY_SWEEPS]:
+            centre = c["predicted_snr_db"] if c["predicted_snr_db"] is not None else c["threshold_db"] + 6.0
+            specs.append(CurveSpec(f"{row['label']} MCS{c['mcs']}", ay_config(by_label[row["label"]].cfg, c["mcs"]),
+                                   _grid(centre, quick), tags={"label": row["label"], "mcs": c["mcs"]},
+                                   calibrated_on=fe_cfg, chain=chain, packet="ay_coded", **_sweep_kw(quick)))
+    res = run_curves(specs, TARGET, jobs, log=lambda line: say("curve", line), cache_dir=cache_dir)
+    got = {(x["tags"]["label"], x["tags"]["mcs"]): x for x in res}
+    for row in rows:
+        row["cap_per"] = None
+        for c in row["checks"]:
+            c["swept"] = (row["label"], c["mcs"]) in got
+            c["verdict"] = "no crossing"
+            c["measured_snr_db"] = c["measured_ci_db"] = c["floor_eq_db"] = c["margin_measured_db"] = None
+            c["margin_measured_ci_db"] = c["sweep"] = None
+            if not c["swept"]:
+                c["verdict"] = ("error floor" if c["screen"]["errors"] >= TARGET * c["screen"]["packets"]
+                                else "not swept")
+                continue
+            c.update(_reading(got[(row["label"], c["mcs"])]))
+            c["floor_eq_db"] = equivalent_floor_db(c["threshold_db"], c["measured_snr_db"])
+            if c["floor_eq_db"] is None:
+                continue
+            c["margin_measured_db"] = float(-c["floor_eq_db"] - (c["threshold_db"] + m))
+            low, high, c["verdict"] = over_line(c["threshold_db"], c["threshold_ci_db"], c["measured_ci_db"],
+                                                c["margin_measured_db"], m)
+            if c["measured_ci_db"] is not None:
+                c["margin_measured_ci_db"] = [low, None if math.isinf(high) else high]
+            if row["cap_per"] is None and c["verdict"] in ("holds", "on the line"):
+                row["cap_per"] = c["mcs"]
+        row["verdict"] = row["checks"][0]["verdict"] if row["checks"] else "no cap"
+        rep["rows"].append(row)
     say("rows", rep["rows"])
     return rep
 
@@ -325,7 +622,13 @@ def summary(rep: dict) -> dict:
             for name in ("spread", "spread_lo_off")}
     under = [r["floor_eq_db"] - r["spread"]["worst_symbol_p99_db"] for r in rep["rows"]
              if r.get("floor_eq_db") is not None and r.get("spread")]
-    return {"verdicts": out, "between_mean_and_worst_symbol": between,
+    # the split of each symbol's error (one rotation, and the rest): the rest's own tail, and how
+    # much of the packets' worst symbols the common part is
+    rest_tail = {name: [r[name]["rest_worst_p99_db"] - r[name]["rest_db"] for r in rep["rows"] if r.get(name)]
+                 for name in ("spread", "spread_lo_off")}
+    parts = {"rest_tail_db": {"lo_on": span(rest_tail["spread"]), "lo_off": span(rest_tail["spread_lo_off"])},
+             "worst_common_share": span([r["spread"]["worst_common_share"] for r in rep["rows"] if r.get("spread")])}
+    return {"verdicts": out, "between_mean_and_worst_symbol": between, "parts": parts,
             "floor_gap_db": {k: span(v) for k, v in gaps.items()},
             "tail_over_evm_db": {"lo_on": span(tail["spread"]), "lo_off": span(tail["spread_lo_off"])},
             "floor_eq_minus_tail_db": span(under)}
@@ -358,4 +661,6 @@ def accepted(rep: dict) -> dict:
 
 __all__ = ["TARGET", "GRID_DB", "QUICK_GRID_DB", "PACKETS", "ERRORS", "REFINE_ERRORS", "REFINE_MAX_PACKETS",
            "STANDARD", "SPREAD_PACKETS", "symbol_spread", "spreads", "reference_config", "lo_off", "required_snr_db",
-           "equivalent_floor_db", "schemes", "curve_specs", "table_rows", "header", "build", "summary", "accepted"]
+           "equivalent_floor_db", "schemes", "curve_specs", "table_rows", "header", "build", "summary", "accepted",
+           "LINKS", "AY_SCREEN_PACKETS", "AY_LADDER", "AY_SWEEPS", "raw_floor_db", "over_line", "build_channel",
+           "ay_schemes", "ay_config", "build_ay"]
