@@ -102,6 +102,59 @@ def test_topology_a_needs_no_hand_off_and_a_behavioural_row_has_no_calibrated_ch
     assert compare.calibrated_link(behavioural, fe) is None
 
 
+def test_the_raw_link_is_the_chain_as_built_and_either_link_can_keep_the_rows_channel(fe):
+    s = _row(4)
+    raw = compare.raw_link(s.cfg, fe)
+    assert raw.cfg == dc.replace(s.cfg, channel=ChannelConfig(model="flat")) and raw.frontend is fe
+    # the uncalibrated column's reading, to the bit: the link the table's time-domain check builds
+    built = LinkSim(raw.cfg, frontend=fe)
+    a, b = (np.random.default_rng(raw.cfg.seed) for _ in range(2))
+    assert [raw.packet(None, a).rx.evm_db for _ in range(2)] == [built.packet(None, b).rx.evm_db for _ in range(2)]
+    # the row's own channel instead of the flat one: the preset's, on the same chains
+    assert s.cfg.channel.model == "tdl_exp"
+    for link in (compare.raw_link, compare.calibrated_link):
+        assert link(s.cfg, fe, flat=False).cfg == s.cfg
+    kept, flat = compare.calibrated_link(s.cfg, fe, flat=False), compare.calibrated_link(s.cfg, fe)
+    # the calibration never saw the channel: the same corrections on both
+    assert json.dumps(kept.tx.correction_state(), sort_keys=True, default=str) \
+        == json.dumps(flat.tx.correction_state(), sort_keys=True, default=str)
+    assert kept.tx.correction_state() != compare.raw_link(s.cfg, fe).tx.correction_state()
+    assert capcheck.LINKS == {"calibrated": compare.calibrated_link, "raw": compare.raw_link}
+
+
+def test_the_ay_rows_run_on_the_tables_one_ay_calibration(fe):
+    sch = capcheck.ay_schemes()
+    assert [s.waveform for s in sch] == ["ay_ofdm", "ay_sc"] and compare.ay_calibration_config() == sch[0].cfg
+    from mmw60.ay import coding
+    for s in sch:
+        cfg = capcheck.ay_config(s.cfg, 12)
+        # the packet the ay thresholds were measured with: a 4096-byte PSDU in whole codewords
+        assert cfg.ay.mcs == 12 and cfg.ay.units == coding.threshold_config(12, waveform=s.waveform).ay.units
+        assert dc.replace(cfg, ay=s.cfg.ay) == s.cfg
+
+
+def test_a_sweep_can_ask_for_the_raw_chain_the_rows_channel_and_the_ay_packet(monkeypatch):
+    seen = []
+    monkeypatch.setattr(curves, "_run", lambda d: seen.append(d) or {"name": d["name"], "snr_at_target": None})
+    cfg, ref = _coded(), capcheck.reference_config()
+    curves.run_curves([curves.CurveSpec("cal", cfg, [20.0], 1, 1, calibrated_on=ref),
+                       curves.CurveSpec("other", cfg, [20.0], 1, 1, calibrated_on=ref, chain="raw",
+                                        keep_channel=True, packet="ay_coded")], log=lambda s: None)
+    # the three keys exist only where they are asked for: the stored check's cache keys stay what they were
+    assert not {"chain", "keep_channel", "packet"} & set(seen[0])
+    assert (seen[1]["chain"], seen[1]["keep_channel"], seen[1]["packet"]) == ("raw", True, "ay_coded")
+
+
+def test_an_unknown_packet_or_chain_is_refused_not_ignored():
+    cfg, ref = _coded(), capcheck.reference_config()
+    base = {"name": "x", "cfg": cfg.to_dict(), "snr_db": [19.0], "max_packets": 1, "min_errors": 1,
+            "stop_below": 1e-3, "tags": {}, "target": 1e-2, "calibrated_on": ref.to_dict()}
+    with pytest.raises(KeyError):
+        curves._run(dict(base, chain="half-calibrated"))
+    with pytest.raises(ValueError, match="unknown packet"):
+        curves._run(dict(base, packet="uncoded"))
+
+
 # ---- the sweep on a ready link ------------------------------------------------------------------
 def _coded(k=4, mcs=6):
     c = dc.replace(zero_if_60ghz(k=k, standard="11be", bandwidth_hz=BW), channel=ChannelConfig(model="flat"))
@@ -335,6 +388,25 @@ def test_the_thresholds_own_interval_is_carried_into_the_verdict():
     # a crossing at or under the threshold needs no floor at all: that end of the interval is open
     free = _filled(t + 3.0, [t - 0.1, t + 3.2])
     assert free["margin_measured_ci_db"][1] is None and free["verdict"] in ("holds", "on the line")
+
+
+def test_over_line_reads_both_intervals_corner_to_corner():
+    t, m = spec.per_threshold_db("11be", BW, 6), 3.0
+    at = lambda floor: capcheck.required_snr_db(t, floor)                   # noqa: E731
+    over = lambda floor: -floor - (t + m)                                     # noqa: E731
+    # no interval at all: the point decides
+    assert capcheck.over_line(t, None, None, 0.2, m) == (0.2, 0.2, "holds")
+    assert capcheck.over_line(t, None, None, -0.2, m) == (-0.2, -0.2, "does not hold")
+    # the crossing's interval alone
+    low, high, verdict = capcheck.over_line(t, None, [at(-20.2), at(-19.2)], 0.0, m)
+    assert (low, high) == (pytest.approx(over(-19.2)), pytest.approx(over(-20.2))) and verdict == "on the line"
+    assert capcheck.over_line(t, None, [at(-21.0), at(-20.0)], 0.0, m)[2] == "holds"
+    assert capcheck.over_line(t, None, [at(-19.5), at(-19.0)], 0.0, m)[2] == "does not hold"
+    # the threshold's own interval widens it: the line moves with T, and so does the floor read back through it
+    wide = capcheck.over_line(t, [t - 0.1, t + 0.1], [at(-20.2), at(-19.2)], 0.0, m)
+    assert wide[0] < low and wide[1] > high
+    # a crossing at or under the ideal threshold leaves no floor at all: nothing to hold the cap back
+    assert capcheck.over_line(t, None, [t - 0.2, at(-20.0)], 0.0, m)[1] == math.inf
 
 
 def test_a_sweep_that_never_crosses_gives_no_verdict_on_the_cap():
