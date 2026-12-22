@@ -4,6 +4,16 @@
 
 ## 未发布
 
+### 示例 17：校准链上的解码器上限用 PER 复核（2026-12-22，ROADMAP A3）—— 新增，已有的数不动，指纹逐位相同
+- **为什么**：同台表里校准链上的解码器上限（示例 04 §4b 竖线右侧，2026-12-10）是从 EVM 均值推的预测，11be 九行都落在 MCS6、离线 0.34–1.17 dB，从没在校准过的链上跑过编码包。
+- **新增**：`mmw60.capcheck`（`build` / `table_rows` / `spreads` / `symbol_spread` / `lo_off` / `equivalent_floor_db` / `summary`）、`examples/17_decoder_cap_on_calibrated_chains.py`（4 核约 @@WALL@@ 分钟，`--quick` 冒烟，`--lo-off` / `--rows` 诊断）、`compare.calibrated_run` / `calibrated_link`（表读校准底板用的那条链，单独拿得到）、`sim.link.per_sweep(sim=)`、`sim.curves.CurveSpec.calibrated_on`。
+- **读数**（flat 信道；扫描是门限表自己的做法；等效底板 = 把 PER 1e-2 的交点放到实测位置的那层噪声）：
+  - 九行里**四行站得住**（K = 1 @6 GHz、拓扑 A 的 80M / 320M / PA 旁路：余 0.58 / 0.22 / 0.31 / 0.24 dB）、**一行压线**（零中频 K = 4：+0.10，区间 −0.02 … +0.28）、**四行站不住**（拓扑 A × 4、零中频 K = 8 / 16 / 32：−0.16 / −0.38 / −0.80 / −0.81 dB，按等效底板是 MCS5）。MCS6 九行都解得出来（19.14–20.65 dB），没守住的是 3 dB 余量。
+  - 等效底板比 EVM 底板差 +0.10 … +1.98 dB，零中频行上随 K 变大（+0.14 / +0.61 / +1.18 / +1.71 / +1.98），EVM 底板随 K 却变好。平均误差功率没读错（标称 SNR 上与功率和差 ≤ 0.10 dB）。
+  - 差在逐符号误差的尾巴：一个包里最差的符号在第 99 百分位上比均值差 1.24 → 3.12 dB（K = 1 → 32）；关掉 LO 相噪是 @@OFF_TAIL@@ dB，不随 K 变；K = 8 / 32 关相噪后等效 − EVM 在该前端的上限 MCS7 上是 −0.02 / +0.15 dB。
+- **没动的**：同台表那一列仍从 EVM 均值起算（换不换读法在 ROADMAP A3，要定）；`compare.calibrated_td` 改成经 `calibrated_run` 调同一次校准，读数逐位相同。
+- **过程中发现、没修的**（ROADMAP A3）：`per_sweep` 粗扫零错就停会把交点读成 never；`compare.build` 不传前端时默认前端不是示例 04 的那个。
+
 ### 示例 16：ay 单载波接收机的载波频偏估计留下多少（2026-12-12，mmw60_trx#97）—— 新增，已有的数不动，指纹逐位相同
 - **为什么**：jcas60 的双站行把“接收机没估掉的频偏”借成 5 kHz，来问本库的接收机实际留下多少。本库以前只报估不估得住，没报过误差。
 - **新增**：`mmw60.ay.cfo_residual`（`build` / `accepted` / `analytic_rms_hz` / `crb_rms_hz`）、`examples/16_ay_sc_cfo_residual.py`（全量约 26 分钟，`--quick` 冒烟）、本地表条目 `derived.ay_sc_cfo_residual_hz`。
