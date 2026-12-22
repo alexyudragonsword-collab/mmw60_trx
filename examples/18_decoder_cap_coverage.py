@@ -247,19 +247,23 @@ def main(argv=None) -> int:
     ap.add_argument("--cache", type=Path, default=None, help="keep finished sweeps here (a stopped run resumes)")
     ap.add_argument("--json", type=Path, default=None, help="also write the reports here")
     ap.add_argument("--part", nargs="*", default=None, choices=sorted(PARTS), help="run these parts only")
+    ap.add_argument("--all-rows", action="store_true",
+                    help="with --quick: every row and both ay waveforms of each part, not one (a dry pass over "
+                         "the rows before the hours of the full size; the numbers still mean nothing)")
     a = ap.parse_args(argv)
     quick = a.quick or os.environ.get("MMW60_SMOKE") == "1"
+    few = quick and not a.all_rows
     t0 = time.time()
     fe_cfg = zero_if_60ghz(k=8)            # example 04's front end (capcheck.reference_config; a test holds them)
     print(f"mmw60 {__version__}; {'QUICK' if quick else 'full'}; the comparison table's rows on the table's front end "
           f"(built from the {fe_cfg.topology} K = {fe_cfg.upclock_k} preset at {fe_cfg.carrier_hz / 1e9:.2f} GHz, as "
           "example 04 builds it)")
     # quick: one row a part, one ay waveform a part, and part E (part A's path on part D's column) left out
-    parts = [p for p in (a.part or sorted(PARTS)) if not (quick and a.part is None and p == "E")]
+    parts = [p for p in (a.part or sorted(PARTS)) if not (few and a.part is None and p == "E")]
     kw = {"quick": quick, "jobs": a.jobs, "cache_dir": a.cache}
 
     def one(standard):
-        return [s.label for s in capcheck.schemes(standard) if s.cfg.upclock_k == 4][-1:] if quick else None
+        return [s.label for s in capcheck.schemes(standard) if s.cfg.upclock_k == 4][-1:] if few else None
 
     reports = {}
     for p in parts:
@@ -269,7 +273,7 @@ def main(argv=None) -> int:
                                         standard="11ac", **kw)
         elif p == "B":
             reports[p] = capcheck.build_ay(fe_cfg, progress=AyPrinter(quick, p),
-                                           waveforms=("ay_sc",) if quick else None, **kw)
+                                           waveforms=("ay_sc",) if few else None, **kw)
         elif p == "C":
             reports[p] = capcheck.build_channel(None, fe_cfg, progress=ChannelPrinter(quick, p), labels=one("11be"),
                                                 **kw)
@@ -279,7 +283,7 @@ def main(argv=None) -> int:
                                         chain="raw", above=False, **kw)
         else:
             reports[p] = capcheck.build_ay(fe_cfg, progress=AyPrinter(quick, p), chain="raw",
-                                           waveforms=("ay_ofdm",) if quick else None, **kw)
+                                           waveforms=("ay_ofdm",) if few else None, **kw)
     print("\n######## verdicts ########")
     for p in parts:
         skipped = reports[p].get("skipped") or []
