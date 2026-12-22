@@ -237,6 +237,7 @@ def _fill(row: dict, results: dict) -> None:
     cap = row["checks"][0]
     row["floor_eq_db"], row["floor_eq_ci_db"] = cap["floor_eq_db"], cap["floor_eq_ci_db"]
     row["cap_measured"] = row["cap_measured_range"] = row["margin_measured_db"] = None
+    row["margin_measured_ci_db"] = None
     row["verdict"] = "no crossing"
     if cap["floor_eq_db"] is None:
         return
@@ -247,14 +248,19 @@ def _fill(row: dict, results: dict) -> None:
     if len(ends) == 2:
         # the interval's ends, the worse floor first: (low, high), as decoder_cap's own range is written
         row["cap_measured_range"] = [decoder_cap(e, std, bw)["mcs"] for e in (max(ends), min(ends))]
-    lo, hi = (row["cap_measured_range"] or [row["cap_measured"]] * 2)
-    worst, best = (None if lo is None else lo), (None if hi is None else hi)
-    if worst is not None and worst >= row["cap"]:
-        row["verdict"] = "holds"
-    elif best is not None and best >= row["cap"]:
-        row["verdict"] = "on the line"
-    else:
-        row["verdict"] = "does not hold"
+    # how far the equivalent floor clears the cap's line, over both intervals at once: the measured
+    # crossing's and the threshold's own (the line moves with T, and so does the floor read back
+    # through it), corner to corner
+    low, high = row["margin_measured_db"], row["margin_measured_db"]
+    if cap["measured_ci_db"] is not None:
+        corners = []
+        for t in (cap.get("threshold_ci_db") or [cap["threshold_db"]] * 2):
+            for snr in cap["measured_ci_db"]:
+                e = equivalent_floor_db(t, snr)                 # None: under the threshold, no floor at all
+                corners.append(math.inf if e is None else -e - (t + m))
+        low, high = float(min(corners)), float(max(corners))
+        row["margin_measured_ci_db"] = [low, None if math.isinf(high) else high]
+    row["verdict"] = "holds" if low >= 0 else "on the line" if high >= 0 else "does not hold"
 
 
 def header(fe: Frontend60, fe_cfg: Mmw60Config, quick: bool) -> dict:

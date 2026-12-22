@@ -136,8 +136,10 @@ def print_rows(rows: list[dict]) -> None:
                   f"{_f(c['delta_db'], '{:+.2f}', '—'):>9} "
                   f"{_f(c['floor_eq_db'], '{:.2f}', '—'):>9} {_iv(c['floor_eq_ci_db']):<18} "
                   f"{_f(c['floor_gap_db'], '{:+.2f}', '—'):>12}")
-    print("predicted 'never' = the floor alone is over that MCS's threshold; measured 'never' = no crossing inside the "
-          "grid.  eq-EVM floor > 0: the decoder sees more than the EVM reading says.")
+    print("predicted 'never' = the floor alone is over that MCS's threshold; measured 'never' = no crossing between "
+          "the points the sweep ran: it ends at the grid's last point, or at the first point with no error in the "
+          "coarse pass — and the refinement can then lift that point back over the target (the interval beside it is "
+          "still the bootstrap's).  eq-EVM floor > 0: the decoder sees more than the EVM reading says.")
     print("\npoints (SNR:errors/packets):")
     for r in rows:
         for c in r["checks"]:
@@ -145,7 +147,8 @@ def print_rows(rows: list[dict]) -> None:
             print(f"  {r['label']} MCS{c['mcs']}: "
                   + " ".join(f"{s:g}:{e}/{n}" for s, e, n in zip(sw["snr_db"], sw["n_errors"], sw["n_packets"])))
     print("\n== 4. the cap asked again from the equivalent floor of the cap MCS ==")
-    print(f"{'row':<50} {'cap (table)':>11} {'eq. floor':>9} {'cap (PER)':>10} {'over its line':>13}  verdict")
+    print(f"{'row':<50} {'cap (table)':>11} {'eq. floor':>9} {'cap (PER)':>10} {'over its line':>13} {'interval':<16} "
+          "verdict")
     for r in rows:
         rng = r["cap_measured_range"]
         if r["cap_measured"] is None and not rng:
@@ -154,10 +157,14 @@ def print_rows(rows: list[dict]) -> None:
             cap = f"MCS{r['cap_measured']}"
         else:
             cap = f"MCS{rng[0]}-{rng[1]}"
+        ci = r["margin_measured_ci_db"]
+        iv = "—" if not ci else f"[{ci[0]:+.2f}, " + ("no floor]" if ci[1] is None else f"{ci[1]:+.2f}]")
         print(f"{r['label']:<50} {'MCS' + str(r['cap']):>11} {_f(r['floor_eq_db'], '{:.2f}', '—'):>9} {cap:>10} "
-              f"{_f(r['margin_measured_db'], '{:+.2f} dB', '—'):>13}  {r['verdict']}")
-    print("holds = the whole interval of the equivalent floor keeps the table's cap; on the line = the interval "
-          "straddles the cap's line; does not hold = the whole interval is under it.")
+              f"{_f(r['margin_measured_db'], '{:+.2f} dB', '—'):>13} {iv:<16} {r['verdict']}")
+    print("over its line = how far the equivalent floor clears T + margin of the table's cap; its interval takes the "
+          "measured crossing's interval and the threshold's own (data/spec/per_thresholds.yaml, ci_db) corner to "
+          "corner.  holds = the whole interval clears the line; on the line = it straddles the line; does not hold = "
+          "none of it clears.  cap (PER) carries the crossing's interval only.")
     print("\n== 5. the same chains' error, OFDM symbol by OFDM symbol (no noise, at the cap MCS) ==")
     print(f"{'row':<50} {'symbols':>7} {'tones':>6} {'EVM':>7} {'symbol std':>10} {'if white':>8} {'worst symbol':>12} "
           f"{'at 1 %':>7} {'eq. floor':>9} {'eq-EVM':>7} {'eq-1 %':>7}")

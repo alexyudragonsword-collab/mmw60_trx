@@ -270,9 +270,37 @@ def test_verdicts_follow_the_interval_of_the_equivalent_floor():
     assert lo < out["floor_eq_db"] < hi
 
 
+def test_the_thresholds_own_interval_is_carried_into_the_verdict():
+    # a crossing whose interval clears the line by 0.02 dB holds only if T is taken as exact; T's own interval
+    # (16.59 ... 16.70 for this entry) moves the line and the floor read back through it
+    t = spec.per_threshold_db("11be", BW, 6)
+    ci = spec.per_threshold_ci_db("11be", BW, 6)
+    assert ci[0] < t < ci[1]
+    m = float(spec.value("assumed.decoder_cap_margin_db"))
+    line = -(t + m)
+    at = lambda floor: capcheck.required_snr_db(t, floor)                   # noqa: E731
+    args = (at(line - 0.10), [at(line - 0.21), at(line - 0.02)])
+    exact = _filled(*args)
+    assert exact["verdict"] == "holds" and exact["margin_measured_ci_db"] == [pytest.approx(0.02), pytest.approx(0.21)]
+    row = {"label": "r", "standard": "11be", "base_bw_hz": BW, "floor_db": -20.34, "cap": 6, "cap_margin_rule_db": m,
+           "checks": [{"mcs": 6, "threshold_db": t, "threshold_ci_db": list(ci),
+                       "predicted_snr_db": capcheck.required_snr_db(t, -20.34)}]}
+    res = {("r", 6): {"snr_at_target": args[0], "sweep": {"snr_db": [1.0], "per": [0.0], "n_packets": [1],
+                                                           "n_errors": [0]},
+                      "ci": {"lo_db": args[1][0], "hi_db": args[1][1], "errors_at_bracket": [50, 50]}}}
+    capcheck._fill(row, res)
+    lo, hi = row["margin_measured_ci_db"]
+    assert row["verdict"] == "on the line" and lo < 0 < 0.02 and hi > 0.21
+    assert row["margin_measured_db"] == exact["margin_measured_db"] and row["cap_measured_range"] == [6, 6]
+    # a crossing at or under the threshold needs no floor at all: that end of the interval is open
+    free = _filled(t + 3.0, [t - 0.1, t + 3.2])
+    assert free["margin_measured_ci_db"][1] is None and free["verdict"] in ("holds", "on the line")
+
+
 def test_a_sweep_that_never_crosses_gives_no_verdict_on_the_cap():
     r = _filled(None, None)
     assert r["verdict"] == "no crossing" and r["cap_measured"] is None and r["floor_eq_db"] is None
+    assert r["margin_measured_ci_db"] is None
     assert r["checks"][0]["delta_db"] is None
 
 
