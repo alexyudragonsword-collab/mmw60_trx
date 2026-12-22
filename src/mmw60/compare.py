@@ -312,6 +312,15 @@ class Row:
     dec_cal_td_next_margin_db: float | None = None
     dec_rate_cal_td_mbps: float | None = None
     power_dec_cal_td: dict | None = None
+    #: that cap checked by PER (2026-12-22): where example 17 ran its sweeps on this very chain
+    #: (``per_checked_cap``), the cap its equivalent floor gives by the same rule, how far that floor
+    #: clears the line of ``dec_mcs_cal_td_flat`` with the interval, and the verdict (holds / on the
+    #: line / does not hold).  A mark beside the column: the cap, the rate and the pJ/bit above stay
+    #: the EVM floor's reading.  None where the check was not run on this chain
+    dec_mcs_cal_td_per: int | None = None
+    dec_cal_td_per_margin_db: float | None = None
+    dec_cal_td_per_margin_ci_db: tuple | None = None
+    dec_cal_td_per_verdict: str | None = None
 
     @property
     def label(self) -> str:
@@ -366,6 +375,39 @@ def evm_budget_reconciliation(cfg: Mmw60Config, fe: Frontend60, a: dict, pa_evm_
             "pn_ici_db": 10 * np.log10(max(pn["ici_rad2"], 1e-30)) if pn["n_lo"] else None,
             "pn_budget_db": 10 * np.log10(max(pn["budget_rad2"], 1e-30)) if pn["n_lo"] else None,
             "ipn_dbc_10k_100m": pn["ipn_dbc"], "delta_vs_floor_db": rep["predicted_evm_db"] - a["floor_db"]}
+
+
+#: example 17's PER check of the calibrated chains' decoder cap, as accepted (``capcheck.accepted``)
+PER_CHECK_KEY = "derived.decoder_cap_per_check"
+#: the entry keeps each floor as example 17 prints it, two decimals: a row reading within this of
+#: it is the chain the check ran on
+PER_CHECK_FLOOR_TOL_DB = 0.01
+
+
+def per_checked_cap(label: str, td_cal_evm_db: float | None, cap_flat: int | None,
+                    dec_margin_db: float | None = None) -> dict | None:
+    """What example 17's PER sweeps say of a row's decoder cap over its calibrated chain
+    (data/spec: derived.decoder_cap_per_check), or None where they do not speak for this chain.
+
+    The check is 85 minutes of sweeps on nine chains and is stored, not rerun; it applies to a row
+    only while that row is still what was swept: the same label, the measured floor it started
+    from (within ``PER_CHECK_FLOOR_TOL_DB``), the cap it asked about and the rule's margin.  A
+    changed front end, back-off or margin moves one of them and the mark goes, rather than a PER
+    result standing beside a chain it was not measured on.  The sweeps are flat: the cap asked
+    about is the one without the channel's tail (``dec_mcs_cal_td_flat``)."""
+    if td_cal_evm_db is None or cap_flat is None:
+        return None
+    v = spec.value(PER_CHECK_KEY)
+    if label not in v["label"]:
+        return None
+    i = v["label"].index(label)
+    margin = spec.value("assumed.decoder_cap_margin_db") if dec_margin_db is None else dec_margin_db
+    if (abs(float(td_cal_evm_db) - v["floor_db"][i]) > PER_CHECK_FLOOR_TOL_DB + 1e-9 or int(cap_flat) != v["cap"][i]
+            or float(margin) != v["margin_db"] or v["cap_per"][i] is None):
+        return None
+    return {"mcs": int(v["cap_per"][i]), "over_line_db": float(v["over_line_db"][i]),
+            "over_line_ci_db": (v["over_line_low_db"][i], v["over_line_high_db"][i]),
+            "floor_eq_db": float(v["floor_eq_db"][i]), "verdict": v["verdict"][i]}
 
 
 def evaluate_scheme(s: Scheme, fe: Frontend60, coeffs: PowerCoefficients | None = None,
@@ -456,6 +498,11 @@ def evaluate_scheme(s: Scheme, fe: Frontend60, coeffs: PowerCoefficients | None 
             d_td = decoder_cap(row.dec_floor_cal_td_db, cfg.phy.standard, cfg.phy.bandwidth_hz, dec_margin_db)
             row.dec_mcs_cal_td, row.dec_mcs_cal_td_range = d_td["mcs"], d_td["mcs_range"]
             row.dec_cal_td_next_margin_db = d_td["next_margin_db"]
+            per = per_checked_cap(s.label, row.td_cal_evm_db, row.dec_mcs_cal_td_flat, dec_margin_db)
+            if per is not None:
+                row.dec_mcs_cal_td_per, row.dec_cal_td_per_verdict = per["mcs"], per["verdict"]
+                row.dec_cal_td_per_margin_db = per["over_line_db"]
+                row.dec_cal_td_per_margin_ci_db = per["over_line_ci_db"]
             if d_td["mcs"] is not None:
                 r_td = data_rate_bps(cfg.phy.standard, cfg.phy.bandwidth_hz, d_td["mcs"], phy.t_symbol_eff)
                 row.dec_rate_cal_td_mbps = r_td / 1e6
@@ -493,6 +540,36 @@ def _mean_evm_db(packets_db) -> float:
     return float(10 * np.log10(np.mean(10 ** (e / 10))))
 
 
+def calibrated_run(cfg: Mmw60Config, fe: Frontend60):
+    """wifitrx's sequence on a zero-IF row's own chains as the table runs it: at the row's K and
+    base, the preset back-off, no DPD (``calcheck.run_cal_at``).  One place for the arguments, so
+    the calibrated reading (``calibrated_td``) and a link built on the same chains
+    (``calibrated_link``) cannot drift apart."""
+    from .calcheck import run_cal_at
+    return run_cal_at(fe, cfg.upclock_k, cfg.phy.bandwidth_hz, oversampling=cfg.phy.oversampling,
+                      standard=cfg.phy.standard, obo_db=fe.obo_db if fe.pa_enabled else None, with_dpd=False)
+
+
+def calibrated_link(cfg: Mmw60Config, fe: Frontend60):
+    """The row's link on its calibrated chains, flat channel — the link ``calibrated_td`` reads its
+    floor on, for whoever wants more than the EVM from it (the packet error rate:
+    ``capcheck``).  Zero-IF rows: fresh chains through ``calibrated_run``; topology A: the chip's
+    chains, calibrated as they are built.  None where the row has no calibrated chain (the
+    behavioural front end, or a sequence that did not leave chains)."""
+    import copy
+
+    from .sim.link import LinkSim
+    flat = dc.replace(cfg, channel=ChannelConfig(model="flat"))
+    if cfg.topology == "if_extender":
+        return LinkSim(flat, frontend=fe)
+    if cfg.frontend.model != "zero_if_chain":
+        return None
+    run = calibrated_run(cfg, fe)
+    if run.chains is None:
+        return None
+    return LinkSim(flat, frontend=fe, chains=copy.deepcopy(run.chains[:2]))
+
+
 def calibrated_td(row: Row, cfg: Mmw60Config, fe: Frontend60, coeffs, phy, plan_ok,
                   as_built_packets_db: list | None = None) -> None:
     """The row on its calibrated chain, read as the 802.11ay rows are: the time-domain EVM of the
@@ -507,7 +584,6 @@ def calibrated_td(row: Row, cfg: Mmw60Config, fe: Frontend60, coeffs, phy, plan_
     (``tools/diag_a3_readings_sign.py``, cairn/comparison-table.md section 2c)."""
     import copy
 
-    from .calcheck import run_cal_at
     from .sim.link import evm_at
     if cfg.topology == "if_extender":
         if as_built_packets_db is None:
@@ -515,8 +591,7 @@ def calibrated_td(row: Row, cfg: Mmw60Config, fe: Frontend60, coeffs, phy, plan_
         row.td_cal_packets_db = [float(v) for v in as_built_packets_db]
         row.td_cal_evm_db, row.td_cal_source = _mean_evm_db(as_built_packets_db), "chip_as_built"
     elif cfg.frontend.model == "zero_if_chain":
-        run = run_cal_at(fe, cfg.upclock_k, cfg.phy.bandwidth_hz, oversampling=cfg.phy.oversampling,
-                         standard=cfg.phy.standard, obo_db=fe.obo_db if fe.pa_enabled else None, with_dpd=False)
+        run = calibrated_run(cfg, fe)
         if run.chains is None:
             return
         flat = dc.replace(cfg, channel=ChannelConfig(model="flat"))

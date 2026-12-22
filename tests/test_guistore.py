@@ -410,7 +410,9 @@ def test_the_baseline_decoder_caps_over_the_measured_floor_are_the_accepted_exam
         pj = dash(r["power_dec_cal_td"] and r["power_dec_cal_td"]["pj_per_bit"], "{:7.0f}")
         want = (f"  |  {r['td_cal_evm_db']:7.2f} {dash(r['dec_floor_cal_td_db'], '{:7.2f}'):>7} "
                 f"{dash(r['dec_cap_cal_td_display'], '{}'):>6} {dash(r['dec_cal_td_next_margin_db'], '{:+6.2f}'):>6} "
-                f"{dash(r['dec_rate_cal_td_mbps'], '{:6.0f}'):>6} {pj:>7}")
+                f"{dash(r['dec_rate_cal_td_mbps'], '{:6.0f}'):>6} {pj:>7}  "
+                f"{dash(r['dec_mcs_cal_td_per'], 'MCS{}'):>5} {dash(r['dec_cal_td_per_margin_db'], '{:+6.2f}'):>6}  "
+                f"{r['dec_cal_td_per_verdict'] or '—'}")
         assert ln.endswith(want), (ln, want)
     by = {r["label"]: r for r in rows}
     caught = [r for r in rows if r["cfo_captured"]]
@@ -446,6 +448,38 @@ def test_the_baseline_decoder_caps_over_the_measured_floor_are_the_accepted_exam
     assert round(top["power_dec_cal_td"]["pj_per_bit"]) == 100
     note = f"{top['label']}: MCS6 without it, MCS5–6 with"
     assert any("the ISI term's part in it" in ln and note in ln for ln in text)
+
+
+def test_the_baseline_marks_the_calibrated_cap_with_example_17s_per_check_on_the_swept_rows_only():
+    """2026-12-22: the column keeps its reading (MCS6 on every 11be row) and carries, beside it, what
+    the PER sweeps of example 17 say of that cap on the same chain — on the nine rows that were
+    swept and on no other."""
+    from mmw60 import capcheck, compare, spec
+    rows = BASELINE["table"]["report"]["rows"]
+    v = spec.value(compare.PER_CHECK_KEY)
+    marked = [r for r in rows if r["dec_cal_td_per_verdict"] is not None]
+    assert [r["label"] for r in marked] == [r["label"] for r in rows if r["label"] in v["label"]]
+    assert sorted(r["label"] for r in marked) == sorted(s.label for s in capcheck.schemes()) and len(marked) == 9
+    for r in rows:
+        per = compare.per_checked_cap(r["label"], r["td_cal_evm_db"], r["dec_mcs_cal_td_flat"])
+        got = (r["dec_mcs_cal_td_per"], r["dec_cal_td_per_margin_db"], r["dec_cal_td_per_margin_ci_db"],
+               r["dec_cal_td_per_verdict"])
+        assert got == ((None,) * 4 if per is None else
+                       (per["mcs"], per["over_line_db"], list(per["over_line_ci_db"]), per["verdict"])), r["label"]
+    for r in marked:
+        i = v["label"].index(r["label"])
+        # the floor the sweeps started from is the floor this row reads, and the cap they asked about its cap
+        assert round(r["td_cal_evm_db"], 2) == v["floor_db"][i] and r["dec_mcs_cal_td_flat"] == v["cap"][i] == 6
+        assert r["dec_cap_cal_td_display"] in ("MCS6", "MCS5–6")       # the column itself is not moved by the mark
+    by = {r["label"]: (r["dec_mcs_cal_td_per"], r["dec_cal_td_per_verdict"]) for r in marked}
+    assert {k: x for k, x in by.items() if x != (6, "holds")} == {
+        "be_upclocked 11be 80M K=4 IF extender @60.48 GHz": (5, "does not hold"),
+        "be_upclocked 11be 80M K=4 @60.48 GHz": (6, "on the line"),
+        "be_upclocked 11be 80M K=8 @60.48 GHz": (5, "does not hold"),
+        "be_upclocked 11be 80M K=16 @60.48 GHz": (5, "does not hold"),
+        "be_upclocked 11be 80M K=32 @60.48 GHz": (5, "does not hold")}
+    text = (EXPECTED / "04_comparison_table.txt").read_text(encoding="utf-8").splitlines()
+    assert any(ln.startswith("  swept: 9 rows; the margin of the rule is not kept on 4: ") for ln in text)
 
 
 def test_the_baseline_lo_models_are_the_accepted_example_04_section():

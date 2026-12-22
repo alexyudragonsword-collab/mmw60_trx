@@ -188,6 +188,10 @@ def test_the_calibrated_reading_is_the_mean_of_its_packets_and_the_decoder_cap_s
         assert (r["dec_mcs_cal_td"], r["dec_cal_td_next_margin_db"]) == (d["mcs"], d["next_margin_db"])
         assert tuple(r["dec_mcs_cal_td_range"]) == tuple(d["mcs_range"])
         assert r["dec_mcs_cal_td"] >= r["max_mcs_cal_td"]          # never below the conformance cap there
+        # example 17 swept the 11be rows only: no PER mark on a chain it did not run on
+        assert compare.per_checked_cap(lab, r["td_cal_evm_db"], r["dec_mcs_cal_td_flat"]) is None
+        assert (r["dec_mcs_cal_td_per"], r["dec_cal_td_per_margin_db"], r["dec_cal_td_per_margin_ci_db"],
+                r["dec_cal_td_per_verdict"]) == (None, None, None, None)
         rate = data_rate_bps(cfg.phy.standard, cfg.phy.bandwidth_hz, d["mcs"], cfg.upclocked().t_symbol_eff)
         assert r["dec_rate_cal_td_mbps"] == rate / 1e6 == r["power_dec_cal_td"]["bit_rate_bps"] / 1e6
         # not the lookup's: the two floors differ, so do the margins (measured -2.12 / -1.98 / -2.34 against
@@ -226,7 +230,9 @@ def test_the_calibrated_reading_is_the_mean_of_its_packets_and_the_decoder_cap_s
     # without the time-domain run there is no measured floor and nothing built on it
     ana = compare.build([s for s in sch if s.label == zero_if], fe, time_domain=False)["rows"][0]
     for f in ("td_cal_evm_db", "td_cal_packets_db", "dec_floor_cal_td_db", "dec_mcs_cal_td", "dec_mcs_cal_td_flat",
-              "dec_mcs_cal_td_range", "dec_cal_td_next_margin_db", "dec_rate_cal_td_mbps", "power_dec_cal_td"):
+              "dec_mcs_cal_td_range", "dec_cal_td_next_margin_db", "dec_rate_cal_td_mbps", "power_dec_cal_td",
+              "dec_mcs_cal_td_per", "dec_cal_td_per_margin_db", "dec_cal_td_per_margin_ci_db",
+              "dec_cal_td_per_verdict"):
         assert ana[f] is None, f
 
 

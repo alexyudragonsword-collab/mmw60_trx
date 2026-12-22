@@ -19,6 +19,7 @@ python examples/13_liu2025_pa_share.py   # 原文平台用它自己的 ideal 曲
 python examples/14_liu2025_ideal_receiver_candidates.py   # 原文 ideal 16-QAM 门槛：信道 / 接收机候选逐项量，再看组合（4 核约 63 分钟，--cache 可分段）
 python examples/15_ay_on_the_shared_front_end.py   # 802.11ay 两种波形在共享前端上：PAPR、单开各项、底板与合规上限、同 PA 上 SC 对 OFDM 的回退与速率、校准链与逐项残差、速率 × 距离、多径（约 4.5 分钟）
 python examples/16_ay_sc_cfo_residual.py   # ay 单载波接收机的载波频偏估计残差按 SNR：估计器本身（白噪声）、加预设的 LO 相噪、整条校准链三行进条目 derived.ay_sc_cfo_residual_hz，旁列一阶公式与 CRB；另列不影响它的与没校准时影响它的各项（4 核机器上串行约 30 分钟；mmw60_trx#97，jcas60 发来）
+python examples/17_decoder_cap_on_calibrated_chains.py --jobs 4   # 同台表里校准链上的解码器上限用 PER 复核：11be 九行在表的前端、表的校准上各扫上限 MCS 与高一档，折回“等效底板”再判；旁列逐符号误差的尾巴与关 LO 相噪的对照（4 核约 85 分钟，`--cache DIR` 可分段；`--lo-off --rows ...` 是关相噪的诊断）
 python tools/vendor_check.py --strict --siblings wifi_trx_cal=/path/to/wifi_trx_cal
 ```
 
@@ -109,7 +110,7 @@ python tools/budget_report.py --base 11be:80e6 --k 4,8,16,32 --sensitivity -o ta
 
 网格和同台表里的“MCS 上限”有两个口径并排：**合规口径**（EVM 底板比规范的 TX EVM 要求低 3 dB——发射机过不过认证）和**解码器口径**
 （底板当一层噪声，对着本库接收机实测的 ideal 门限 `data/spec/per_thresholds.yaml`——链路带不带得动）。后者高 1–3 档，示例 05 逐格用 PER 复核。未校准的解码器上限从解析底板与该格时域 EVM 中较差的一个起算。
-校准后的解码器上限同台表里有两列：查表的（解析和里的 IQ 项换成示例 03 实测的 IRR），和 2026-12-10 起从实跑底板起算的（校准过的链上 12 个包的时域 EVM，加上 GI 之外的 ISI；示例 04 §4b 竖线右侧）。实跑的那列上 11be 各行是 MCS6（2.56 GHz 压在线上，MCS5–6），比查表高一档的有五行；这一列没有用 PER 复核过（`cairn/comparison-table.md` §2b-1）。
+校准后的解码器上限同台表里有两列：查表的（解析和里的 IQ 项换成示例 03 实测的 IRR），和 2026-12-10 起从实跑底板起算的（校准过的链上 12 个包的时域 EVM，加上 GI 之外的 ISI；示例 04 §4b 竖线右侧）。实跑的那列上 11be 各行是 MCS6（2.56 GHz 压在线上，MCS5–6），比查表高一档的有五行（`cairn/comparison-table.md` §2b-1）。**这一列 2026-12-22 用 PER 复核过（示例 17，§2b-2）：九行里四行站得住、一行压线、四行站不住**——拓扑 A × 4 与零中频 K = 8 / 16 / 32 按 PER 折回的等效底板是 MCS5（在 MCS6 的线外 0.16–0.81 dB）。MCS6 九行都解得出来，没守住的是 3 dB 余量；原因是 LO 相噪留下的误差在符号之间起伏、K 越大起伏越大，EVM 均值看不到。表里那一列的读法没有换（仍从 EVM 均值起算，仍印 MCS6），旁边三列 `PER` / `line` / `verdict` 标出复核的档位、离线多少与判定（存在本地表 `derived.decoder_cap_per_check`，只标扫过的九行；那一列的速率与 pJ/bit 仍按 MCS6）。
 改了接收机要重量门限：`python tools/measure_thresholds.py --jobs 4 --cache DIR`（4 核约 2.3 小时；夹住 1e-2 的两点续跑到 60 个错包，每个门限的 95 % 区间写进文件的 `ci_db`；`--cache` 让被停掉的一次接着跑），`--check` 只比对不写。
 
 ## 接收机两档与 PER 的置信区间（C1–C3）

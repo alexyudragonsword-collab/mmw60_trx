@@ -26,14 +26,28 @@ class CurveSpec:
     #: (0 = off) or ``refine_max_packets`` packets (finding C3)
     refine_errors: int = 0
     refine_max_packets: int = 0
+    #: the config the shared front end is built from: given, the curve runs on the row's
+    #: *calibrated* chains (``compare.calibrated_link``, flat channel) under that front end,
+    #: as the comparison table reads its calibrated floor; None = ``LinkSim(cfg)`` as always
+    calibrated_on: Mmw60Config | None = None
 
 
 def _run(spec_dict: dict) -> dict:
     cfg = Mmw60Config.from_dict(spec_dict["cfg"])
+    sim = None
+    if spec_dict.get("calibrated_on") is not None:
+        # built in the worker: chains do not cross a process boundary, and the calibration is
+        # deterministic (the same sequence the table ran)
+        from ..compare import calibrated_link
+        from ..frontend import Frontend60
+        sim = calibrated_link(cfg, Frontend60.from_config(Mmw60Config.from_dict(spec_dict["calibrated_on"])))
+        if sim is None:
+            raise ValueError(f"{spec_dict['name']}: this row has no calibrated chain")
+        cfg = sim.cfg
     sw = per_sweep(cfg, spec_dict["snr_db"], spec_dict["max_packets"],
                    spec_dict["min_errors"], spec_dict["stop_below"],
                    refine_errors=spec_dict.get("refine_errors", 0),
-                   refine_max_packets=spec_dict.get("refine_max_packets", 0), target=spec_dict["target"])
+                   refine_max_packets=spec_dict.get("refine_max_packets", 0), target=spec_dict["target"], sim=sim)
     return {"name": spec_dict["name"], "tags": spec_dict["tags"], "cfg": spec_dict["cfg"],
             "sweep": sw, "snr_at_target": snr_at_per(sw, spec_dict["target"]),
             "ci": snr_at_per_ci(sw, spec_dict["target"])}
@@ -75,6 +89,9 @@ def run_curves(specs: list[CurveSpec], target: float = 1e-2, jobs: int = 1,
              "max_packets": s.max_packets, "min_errors": s.min_errors,
              "stop_below": s.stop_below, "tags": s.tags, "target": target,
              "refine_errors": s.refine_errors, "refine_max_packets": s.refine_max_packets} for s in specs]
+    for d, s in zip(todo, specs):
+        if s.calibrated_on is not None:      # the key exists only where it is used: other curves' cache keys stay
+            d["calibrated_on"] = s.calibrated_on.to_dict()
     run = _run
     if cache_dir is not None:
         cache_dir = Path(cache_dir)

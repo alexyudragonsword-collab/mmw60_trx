@@ -84,7 +84,7 @@ def test_law5_a_value_changed_on_the_form_reads_assumed():
     psd = next(k for k in f["knobs"] if k["id"] == "lo.phase_noise.psd0_dbchz")
     assert (psd["preset"], psd["value"], psd["tag"]["source"]) == (-93.0, -90.0, "assumed")
     assert "calibration.be" in psd["read_by"] and "thresholds.be" not in psd["read_by"]
-    assert f["source_counts"] == {"spec": 156, "assumed": 83, "derived": 18, "survey": 5}
+    assert f["source_counts"] == {"spec": 156, "assumed": 83, "derived": 19, "survey": 5}
     json.dumps(f, allow_nan=False)
 
 
@@ -599,7 +599,7 @@ def test_law6_every_report_carries_the_engine_line():
 
 def test_sources_report_every_entry_with_its_label():
     all_ = g.sources()
-    assert len(all_) == 262 and all_["fcc15255.eirp_avg_dbm"]["source"] == "spec"
+    assert len(all_) == 263 and all_["fcc15255.eirp_avg_dbm"]["source"] == "spec"
     some = g.sources(["assumed.oxygen_absorption"])
     oxy = some["assumed.oxygen_absorption"]
     assert oxy["value"] == 15.0 and oxy["source"] == "assumed"
@@ -765,8 +765,10 @@ def test_the_decoder_cap_over_the_measured_floor_is_the_time_domain_parts_and_le
     which stored result each one is from and an assembled table takes them from the full run."""
     assert g.PARTS["table.td"].upstream == ("thresholds.be",)
     group = g.BE_FIELDS["table.td+thresholds.be"]
+    # the PER mark beside that cap (2026-12-22): stored, and only on the rows example 17 swept
+    per = {"dec_mcs_cal_td_per", "dec_cal_td_per_margin_db", "dec_cal_td_per_margin_ci_db", "dec_cal_td_per_verdict"}
     assert {"dec_mcs_cal_td", "dec_mcs_cal_td_range", "dec_cal_td_next_margin_db", "dec_rate_cal_td_mbps",
-            "power_dec_cal_td", "dec_cap_cal_td_display", "dec_mcs_cal_td_flat"} == set(group)
+            "power_dec_cal_td", "dec_cap_cal_td_display", "dec_mcs_cal_td_flat"} | per == set(group)
     assert {"td_cal_packets_db", "dec_floor_cal_td_db"} <= set(g.BE_FIELDS["table.td"])
     assert g.TD_ROW_FIELDS == g.BE_FIELDS["table.td"] + group and len(set(g.TD_ROW_FIELDS)) == len(g.TD_ROW_FIELDS)
     # no field is claimed by the analytic part and the time-domain part at once
@@ -777,7 +779,8 @@ def test_the_decoder_cap_over_the_measured_floor_is_the_time_domain_parts_and_le
     full = g.table_report(labels=[B4], ay=False)["rows"][0]
     ana = g.table_report(labels=[B4], ay=False, time_domain=False)["rows"][0]
     gained = {k for k in full if full[k] != ana[k]}
-    assert gained and set(group) <= gained
+    assert gained and set(group) - per <= gained
+    assert all(full[k] is None and ana[k] is None for k in per)          # an 11ac row: never swept, no mark
     # dec_mcs & co. are the analytic part's by declaration; a full run takes the worse of the two floors for them
     assert gained <= set(g.TD_ROW_FIELDS) | set(g.BE_FIELDS["table.analytic+thresholds.be"]), gained
     assert full["dec_cap_cal_td_display"] == f"MCS{full['dec_mcs_cal_td']}" and ana["dec_cap_cal_td_display"] is None
