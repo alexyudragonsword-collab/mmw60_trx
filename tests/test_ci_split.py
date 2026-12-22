@@ -19,6 +19,8 @@ import conftest
 REPO = Path(__file__).resolve().parent.parent
 TESTS = REPO / "tests"
 LISTED = conftest.kernel_free(conftest.KERNEL_FREE_FILE)
+#: the test the job with the JIT off deselects: every example at smoke size (ROADMAP C13, 2026-12-22)
+SMOKE = "tests/test_examples.py::test_example_runs_at_smoke_size"
 
 
 def _pytest(*args: str, no_jit: bool | None = None) -> subprocess.CompletedProcess:
@@ -54,13 +56,29 @@ def test_ci_runs_every_test_with_the_jit_on_and_only_the_decoding_ones_with_it_o
     assert sorted(m["jit"] for m in job["strategy"]["matrix"]["include"]) == ["0", "1", "1"]
     # the steps that run pytest, by the command each one runs (not by its name)
     runs = {s["run"].strip(): s for s in job["steps"] if "pytest" in s.get("run", "")}
-    assert set(runs) == {"pytest -q --decoding-only", "pytest -q --kernel-free-only"}
-    decoding, free = runs["pytest -q --decoding-only"], runs["pytest -q --kernel-free-only"]
+    assert set(runs) == {"pytest -q --decoding-only $NO_SMOKE", "pytest -q --kernel-free-only"}
+    decoding, free = runs["pytest -q --decoding-only $NO_SMOKE"], runs["pytest -q --kernel-free-only"]
     # the decoding files: in all three jobs, the JIT off where the matrix says so
     assert "if" not in decoding and decoding["env"]["MMW60_NO_JIT"] == "${{ matrix.jit == '0' && '1' || '' }}"
+    # with the JIT off, and only there, the examples' smoke runs are left out
+    assert decoding["env"]["NO_SMOKE"] == "${{ matrix.jit == '0' && '--deselect " + SMOKE + "' || '' }}"
+    assert set(decoding["env"]) == {"MMW60_NO_JIT", "NO_SMOKE"}
     # the kernel-free files: wherever the JIT is on, and also after a failure of the step before
     assert free["if"] == "${{ !cancelled() && matrix.jit == '1' }}"
     assert "MMW60_NO_JIT" not in free.get("env", {})
+
+
+def test_what_the_job_with_the_jit_off_leaves_out_is_the_examples_smoke_runs_and_nothing_else():
+    """The node id ci.yml deselects: one run per example and not one test more; the examples job
+    still runs every example (``tools/run_examples.py --smoke``)."""
+    decoding = _collected("--decoding-only")
+    kept = _collected("--decoding-only", "--deselect", SMOKE)
+    gone = decoding - kept
+    n_examples = len(list((REPO / "examples").glob("[0-9][0-9]_*.py")))
+    assert kept < decoding and len(gone) == n_examples == 19
+    assert all(t.startswith(SMOKE + "[") for t in gone)
+    jobs = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))["jobs"]
+    assert any("tools/run_examples.py --smoke" in s.get("run", "") for s in jobs["examples"]["steps"])
 
 
 def _one_listed(tmp_path, name: str) -> str:

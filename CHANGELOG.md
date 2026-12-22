@@ -15,7 +15,7 @@
 ### 关 JIT 的 CI 作业不再跑不碰解码内核的测试（2026-12-22，ROADMAP C13）—— 只动测试与 CI
 - **为什么**：那一项为的只是 `MMW60_NO_JIT=1` 下逐位相同，却把整套测试用 numpy 内核再跑一遍，摆在 21–42 分钟。
 - **怎么分**：`tests/conftest.py` 给三个解码内核入口（BCC 的 numpy / numba Viterbi、LDPC 译码）和“另起解释器”各挂一个计数；`tools/ci_split.py` 把一次带 `--decoding-report` 的全量跑成清单 `tests/kernel_free.txt`（按文件：没有一条测试解码、起进程、用到解码过的 fixture，文件里也不提 JIT）。`ci.yml` 的测试拆成两步：`pytest --decoding-only`（三项都跑）与 `pytest --kernel-free-only`（只在带 JIT 的两项跑，单独一个进程）。
-- **量到的**：清单 10 个文件、92 条测试，占关 JIT 全量 1858 s 里的 190 s——**约 10 %**，比预想的少得多。大头是真要解码的：`test_examples.py` 641 s（35 %）、`test_guiutil.py` 302 s、`test_compare.py` 183 s、`test_tracking.py` 169 s。要不要让关 JIT 的作业不跑示例冒烟，留给用户定（ROADMAP C13）。
+- **量到的**：清单 10 个文件、92 条测试，占关 JIT 全量 1858 s 里的 190 s——**约 10 %**，比预想的少得多。大头是真要解码的：`test_examples.py` 641 s（35 %）、`test_guiutil.py` 302 s、`test_compare.py` 183 s、`test_tracking.py` 169 s。用户同日定了：关 JIT 的作业也不再跑示例冒烟（每个示例一条，共 19 条；带 JIT 的两项与 `examples` 作业照跑）。代价是“没有装 numba 时每个示例都跑得起来”不再有 CI 守着。
 - **守卫**：清单里的测试一旦解码、起进程或用到解码过的 fixture，当场失败并说出原因（`tests/test_ci_split.py` 九条：三个内核各一条用例、进程、fixture、两种选择互补、`ci.yml` 的两步）；十处变异各自变红，还原变绿。
 - **顺带**：`conftest.py` 发现 `mmw60` 已经从别的检出 import 就报错——在第二份检出里跑 pytest 测到的是可编辑安装指着的那一份（`cairn/engineering-pitfalls.md` §工具层）。
 
