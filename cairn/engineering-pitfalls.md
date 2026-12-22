@@ -111,6 +111,15 @@ authoring_mode: ai_generated
   - 指纹只跑 `configs/*.yaml`，当时只有两个 be 配置。ay OFDM 接收机整个改完，指纹与 main 逐位相同；它同样看不见 SC 动没动，“SC 逐位不变（指纹）”这句守卫是空的。补法：ay 两种波形各加一个配置；SC 不变另用 main 的工作树直接比。教训：守卫说“不变”之前，先确认它看得见会变的那一边（变异一次：改 OFDM，指纹必须动）。
   - PR 事件下 CI 检出的是 GitHub 合成的合并提交，第一父提交就是 base；`fingerprint_walk.commits` 按 first-parent 走 base..HEAD 只得到这一个提交，它的消息没有标记，于是报“范围内没有提交带 (numbers-move)”。PR #76 是第一个动了指纹的 PR，之前这条路径没走到过（push 事件一直是对的）。补法：head 是“PR 并入 base”的合并提交时走第二父提交的历史；测试在合成仓库上验，换回旧规则变红。
 
+- **在第二份检出里跑 pytest，测的是装进环境的那一份**（contains: 工作树、快照、editable、filterwarnings；2026-12-22）：`pyproject.toml` 的 `filterwarnings` 写了本包的一个类名，pytest 读配置时就把包 import 了——早于 `tests/conftest.py` 往 `sys.path` 前面插这棵树的 `src`。可编辑安装的 `.pth` 指着 `/home/user/mmw60_trx/src`，于是在草稿工作树里跑的整套测试读的是主检出的源码，一个字不报（那一次唯一的红是 `test_android` 的路径断言，看上去像别的毛病）。同时主检出正在被改，那次“全量结果”因此不能算任何一个提交的。
+  现在 `conftest.py` 发现包已经从别处 import 就直接报错，并给出要设的 `PYTHONPATH`。普通脚本（示例、`tools/`）自己先插 `src`，不受影响——只有 pytest 这条路会走错。
+- **“这些测试与 JIT 无关”要量，不能按文件名猜**（contains: CI 切分、解码内核、子进程、缓存；2026-12-22，ROADMAP C13）：关 JIT 只改两个解码内核（BCC Viterbi、LDPC min-sum），别处不 import numba。`conftest.py` 给三个内核入口和“另起解释器”（`subprocess.Popen`、multiprocessing 的 spawn）各挂一个计数；fork 出去的子进程靠 O_APPEND 的文件继续计。量出来与直觉不同的：`test_examples.py` 自己一次解码都没有（全在子进程里），`test_guiutil.py` 74 条里只有 15 条解码、但另有 8 条起进程，`test_diag_a3.py` 的解码全在一个模块级 fixture 里。
+  三个洞各有一招：① 子进程里的解码数不到 → 起进程的测试一律不算无关；② fixture 里的解码落在测试自己的窗口之外 → 按 fixture 的建立过程记账，用它的测试连坐；③ 前面的文件把结果留在缓存里，后面的文件一次解码都不用做 → CI 把清单里的文件放在**单独的进程**里跑（`--kernel-free-only`），那里没有别人算过东西。清单按文件不按条：一条测试看上去没解码，可能只是同文件的前一条替它算了。
+  守卫双向验过：清单里放进解码的 / 起进程的 / 靠解码 fixture 的测试各自变红并说出原因，三个内核的计数各去掉一个都红（第一版用的那条用例 JIT 开着走 numba，去掉 numpy 的计数照样绿——用例要按内核各挑一条），CI 的两步各改一处都红，还原后绿。
+- **`per_sweep` 的“never”有两种，印出来一样**（contains: 粗扫、零错即停、续跑、交点；2026-12-22）：一种是真扫到网格尽头也没到目标；另一种是粗扫在某一点 200 包零错就停，续跑到 3000 包后那一点回到目标之上，夹不住，而网格后面还有点没扫。真实 PER 1.1 % 时 200 包零错的概率约 11 %，不稀罕。后一种的记号：交点是 never，区间却有数且两端相等（示例 05 的 `never [28.51, 28.51]`）或落在网格中段（示例 17 的 `never [23.39, 24.58]`）。
+  2026-12-22 起续跑后末点仍在目标之上、又夹不住，就沿网格接着扫（`sweep_on=True`，默认）。ay 的门限工具自己用换种子重扫来应对同一件事，所以它传 `sweep_on=False`，读数不变。普查：各示例期望输出里打印了逐点 PER 的 never 都停在各自网格的最后一点（示例 00 / 05 / 12 / 13 / 14：16 / 3 / 13 / 2 / 2 条），受影响的只有不印逐点的两处——示例 05 上限复核一节与示例 17。
+  **不是这个毛病的**：门限表里唯一没有交点的 11be 20 MHz MCS12，修好的扫描照样读 never（它是理想链自身的底板，C6）。
+
 ## 发版（0.3.0，2026-11-20；`tools/release_check.py`、`.github/workflows/release.yml`、`tests/test_release.py`）
 
 发版是在 `main` 上手动触发 `release` 工作流（Actions → release → Run workflow，填版本号）。它是**唯一有写权限的工作流，且只有最后一个作业有**；前面每一步都过了才打 tag、建 Release 页面：
