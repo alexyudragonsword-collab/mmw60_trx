@@ -24,6 +24,8 @@ from mmw60 import guiutil as g
 from mmw60.webhost import GET_ROUTES, POST_HEADER, POST_ROUTES, WWW, State, make_server
 
 B32 = "be_upclocked 11ac 20M K=32 @60.48 GHz"
+#: be rows of the shipped table that carry the stored PER check's mark (data/spec: derived.decoder_cap_per_check)
+N_BE_MARKED = 9
 STALE_IN_TABLE = "document.querySelectorAll('#screen-table [data-state=\"stale\"]').length"
 SOURCES = sorted(WWW.glob("*.js")) + sorted(WWW.glob("*.html"))
 
@@ -476,9 +478,22 @@ def test_the_calibrated_chain_as_run_and_the_per_mark_are_drawn_beside_the_looku
     marks = page.evaluate("[...document.querySelectorAll('#screen-table [data-per-verdict]')]"
                           ".map(e => [e.closest('[data-label]').dataset.label, e.dataset.perVerdict, e.textContent])")
     swept = {r["label"]: r for r in rows if r["dec_cal_td_per_verdict"]}
-    assert len(marks) == len(swept) == 9 and {m[0] for m in marks} == set(swept)
+    ay_marked = {r["label"]: r for r in table["ay_rows"] if r["dec_cal_per_verdict"]}
+    n_marks = len(swept) + len(ay_marked)
+    assert len(swept) == N_BE_MARKED and len(ay_marked) == 2
+    assert len(marks) == n_marks and {m[0] for m in marks} == set(swept) | set(ay_marked)
     assert {r["dec_cal_td_per_verdict"] for r in swept.values()} == {"holds", "on the line", "does not hold"}
     for lab, verdict, text in marks:
+        if lab in ay_marked:
+            # the 802.11ay rows: the fastest MCS the PER carries, the verdict on the table's cap, and the
+            # packets that cap loses with no noise where it loses any
+            r = ay_marked[lab]
+            lost, sent = r["dec_cal_per_lost"]
+            assert verdict == r["dec_cal_per_verdict"] and f"MCS{r['dec_mcs_cal_per']}" in text
+            assert (f"{lost}/{sent}" in text) == (lost > 0)
+            assert r["dec_cal_per_margin_db"] is None \
+                or f"{abs(r['dec_cal_per_margin_db']):.{d['dec_cal_per_margin_db']}f}" in text
+            continue
         r = swept[lab]
         assert verdict == r["dec_cal_td_per_verdict"] and f"MCS{r['dec_mcs_cal_td_per']}" in text
         assert f"{abs(r['dec_cal_td_per_margin_db']):.{d['dec_cal_td_per_margin_db']}f}" in text
@@ -521,7 +536,20 @@ def test_the_calibrated_chain_as_run_and_the_per_mark_are_drawn_beside_the_looku
         n, stale = page.evaluate("(l => [l.length, l.filter(e => e.closest('[data-state=stale]') || "
                                  "e.querySelector('[data-state=stale]')).length])"
                                  "([...document.querySelectorAll('#screen-table %s')])" % sel)
-        assert n == stale == (9 if "per" in sel else 19), (sel, n, stale)
+        assert n == stale == (n_marks if "per" in sel else 19), (sel, n, stale)
+    # 6. an 802.11ay row's own page: the mark with the rate at the PER's MCS
+    page.click("#nav-table")
+    page.wait_for_selector('#screen-table [data-cal-run]', timeout=15000)
+    r = next(x for x in table["ay_rows"] if x["dec_cal_per_verdict"] == "error floor")
+    assert {x["dec_cal_per_verdict"] for x in table["ay_rows"]} == {"error floor", "does not hold"}
+    page.click(f'#screen-table [data-label="{r["label"]}"]')
+    page.wait_for_selector("#screen-row [data-per-rate]", timeout=15000)
+    assert page.get_attribute("#screen-row [data-per-verdict]", "data-per-verdict") == "error floor"
+    text = page.text_content("#screen-row [data-per-verdict]")
+    assert f"MCS{r['dec_mcs_cal_per']}" in text and "{}/{}".format(*r["dec_cal_per_lost"]) in text
+    rate = f"{r['dec_rate_cal_per_mbps']:.{d['dec_rate_cal_per_mbps']}f}"
+    assert rate in page.text_content("#screen-row [data-per-rate]")
+    assert page.text_content("#screen-row [data-dec-cap-cal]") == f"MCS{r['dec_mcs_cal']}"     # the reading stays
     assert not errors, errors
     page.close()
 
