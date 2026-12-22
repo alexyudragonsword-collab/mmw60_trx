@@ -325,6 +325,9 @@ def test_sc_against_ofdm_item_by_item_is_computed_from_the_baseline_and_reads_as
     assert read("rate_dec_cap_free") == ("8085", "6565", 23, "ay_sc")
     assert read("rate_conformance_at_limit") == ("5390", "5106", 6, "ay_sc")
     assert read("rate_conformance_margin") == ("4620", "4742", -3, "ay_ofdm")
+    # the decoder cap as the stored PER check reads it: the one rate item where the sign turns
+    assert read("rate_dec_cap_per") == ("5390", "5471", -1, "ay_ofdm")
+    assert (items["rate_dec_cap_per"]["sc"]["mcs"], items["rate_dec_cap_per"]["ofdm"]["mcs"]) == (16, 17)
     assert read("range_common_top") == ("322", "316", 2, "ay_sc")
     assert read("range_slowest_top") == ("742", "676", 10, "ay_sc")
     assert read("range_common_multipath_top")[:2] == ("297", "296")
@@ -495,6 +498,26 @@ def test_the_baseline_lo_models_are_the_accepted_example_04_section():
                 f"{r['td_evm_db']:6.1f}  MCS{r['max_mcs']}")
         assert ln == want
     assert [r["k"] for r in lo["rows"] if r["is_preset_model"]] == [1, 8, 32]
+
+
+def test_the_baseline_ay_rows_carry_the_mark_of_example_18s_per_check():
+    """The two 802.11ay rows: the calibrated decoder cap stays the EVM floor's reading; beside it what
+    the stored PER check says of it (data/spec: derived.ay_decoder_cap_per_check)."""
+    from mmw60 import compare, spec
+    rows = {r["waveform"]: r for r in BASELINE["table"]["report"]["ay_rows"]}
+    v = spec.value(compare.AY_PER_CHECK_KEY)
+    for i, wf in enumerate(("ay_ofdm", "ay_sc")):
+        r = rows[wf]
+        assert r["label"] == v["label"][i] and r["dec_mcs_cal"] == v["cap"][i]
+        assert (r["dec_mcs_cal_per"], r["dec_cal_per_verdict"]) == (v["cap_per"][i], v["verdict"][i])
+        assert r["dec_rate_cal_per_mbps"] == v["cap_per_rate_mbps"][i] < r["dec_rate_cal_mbps"]
+        assert r["dec_cal_per_lost"] == [v["lost_no_noise"][i], v["packets_no_noise"]]
+        assert r["dec_cal_per_margin_db"] == v["over_line_db"][i]
+    assert rows["ay_sc"]["dec_cal_per_verdict"] == "error floor" and rows["ay_sc"]["dec_cal_per_margin_ci_db"] is None
+    assert rows["ay_ofdm"]["dec_cal_per_margin_ci_db"] == [-1.15, -0.88]
+    fields = BASELINE["table"]["report"]["fields"]["table.ay+thresholds.ay"]
+    assert {"dec_mcs_cal_per", "dec_rate_cal_per_mbps", "dec_cal_per_verdict", "dec_cal_per_margin_db",
+            "dec_cal_per_margin_ci_db", "dec_cal_per_lost"} <= set(fields)
 
 
 def test_the_baseline_ay_rows_carry_the_decoder_cap_the_array_result_reads_at_one_element():

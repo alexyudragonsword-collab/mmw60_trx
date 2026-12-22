@@ -1134,6 +1134,12 @@ def sc_vs_ofdm_items(table: dict | None, array: dict | None, ay: dict | None) ->
             f"rate: TX EVM conformance cap with a {margin:g} dB margin (the comparison table)",
             val(tab["ay_sc"]["rate_cal_mbps"], mcs=tab["ay_sc"]["cap_cal"]),
             val(tab["ay_ofdm"]["rate_cal_mbps"], mcs=tab["ay_ofdm"]["cap_cal"]), "Mb/s", margin_db=margin)
+        # the decoder cap of the table's two rows as the stored PER check reads it (example 18 part B):
+        # there only while both rows are still the chains that were swept
+        add("rate_dec_cap_per", "rate", "table.ay", "速率：解码器上限按 PER 复核（单天线，预设回退）",
+            "rate: decoder cap as the PER check reads it (one antenna, preset back-off)",
+            val(tab["ay_sc"].get("dec_rate_cal_per_mbps"), mcs=tab["ay_sc"].get("dec_mcs_cal_per")),
+            val(tab["ay_ofdm"].get("dec_rate_cal_per_mbps"), mcs=tab["ay_ofdm"].get("dec_mcs_cal_per")), "Mb/s")
     # ---- range
     if n_top is not None:
         one = {"ay_sc": 1, "ay_ofdm": 1}                      # ``range_mcs1_m``: the slowest data MCS of each
