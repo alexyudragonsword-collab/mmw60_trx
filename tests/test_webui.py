@@ -432,7 +432,7 @@ def test_the_data_the_page_lacked_is_drawn_from_the_payloads(host, browser):
     items = g.sc_vs_ofdm_items(table, base["array"]["report"], base["ay"]["report"])
     page.click("#nav-ay")
     page.wait_for_selector("#items [data-item]", timeout=15000)
-    assert page.evaluate("document.querySelectorAll('#items [data-item]').length") == len(items) == 15
+    assert page.evaluate("document.querySelectorAll('#items [data-item]').length") == len(items) == 16
     for it in items:
         row = page.locator(f'#items [data-item="{it["id"]}"]')
         assert row.get_attribute("data-winner") == it["winner"], it["id"]
