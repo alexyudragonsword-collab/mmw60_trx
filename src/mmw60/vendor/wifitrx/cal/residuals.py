@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/cal/residuals.py
+# Vendored from wifi_trx_cal@fc4cefb8243a242a69442c4f8677827eddec7391: src/wifitrx/cal/residuals.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """What each delivered residual means, shipped inside the cal-state file.
 
@@ -55,6 +55,11 @@ file.
 ``DUPLICATES`` declares pairs that describe one physical quantity
 measured two ways, as data rather than prose, so a consumer (and the
 replay) can apply at most one *and name the one it dropped*.
+
+``CONTAINED_IN`` declares, the same way, a key whose effect is already
+inside another key's reading.  That is not duplication -- the two are
+different quantities and both stay in the table -- but summing them
+counts the inner one twice.
 """
 from __future__ import annotations
 
@@ -66,6 +71,27 @@ from ..waveform.preamble import DEFAULT_CE_SMOOTH_TONES
 #: apply at most one — ``b`` is the one to keep (finer instrument).
 DUPLICATES: tuple[tuple[str, str], ...] = (
     ("tx_lo_leak_envdet.lo_leak_dbc", "tx_lo_leak_loopback.lo_leak_dbc"),
+)
+
+#: Pairs (inner, outer): ``outer`` was read on the whole calibrated
+#: chain, downstream of the mechanism ``inner`` describes and in a view
+#: that does not remove it, so ``inner``'s effect is already part of
+#: ``outer``'s number.  A consumer building a sum applies ``outer`` and
+#: not ``inner`` when a file ships both; ``inner`` on its own (no DPD
+#: step) is applied as its recipe says.
+#:
+#: ``dpd.evm_db`` is the PA-output EVM of the calibrated transmitter
+#: after per-tone equalisation and common-phase removal.  Neither takes
+#: out the residual IQ image, which lands on the mirror tones as an
+#: uncorrelated error: bypassing the imbalance and its pre-correction
+#: together moves the figure by 0.07-0.11 dB (five parts, 40 MHz), while
+#: injecting ``tx_iq.irr_min_db`` on top -- the worst tone, applied flat
+#: -- adds 0.21-0.57 dB, and 0.69 dB at the 50 dB recalibration bound
+#: (B56).  The LO leak (the DC bin, not scored) and the filter corner
+#: (a linear response the per-tone equaliser removes) are *not* inside
+#: an EVM figure in that view and are not listed.
+CONTAINED_IN: tuple[tuple[str, str], ...] = (
+    ("tx_iq.irr_min_db", "dpd.evm_db"),
 )
 
 RESIDUAL_SPEC: dict[str, dict[str, str]] = {
@@ -207,7 +233,11 @@ RESIDUAL_SPEC: dict[str, dict[str, str]] = {
         "apply": "inject the widely-linear response y = u + g*conj(u) "
                  "with |g| = 10^(-irr_min_db/20), before the channel. "
                  "The residual is frequency dependent and this is its "
-                 "worst point, so a flat figure is conservative.",
+                 "worst point, so a flat figure is conservative. When the "
+                 "file also ships dpd.evm_db, that figure was read at the "
+                 "PA output and already holds this image (see "
+                 "residuals.contained): apply dpd.evm_db and not this, or "
+                 "the image is counted twice.",
     },
     "rx_iq.irr_min_db": {
         "plane": "rx",
@@ -254,7 +284,8 @@ RESIDUAL_SPEC: dict[str, dict[str, str]] = {
         "unit": "dB",
         "meaning": "PA-output EVM after predistortion at the calibration "
                    "drive level — the in-band distortion the amplifier "
-                   "still does, plus the transmit floor — in the closure "
+                   "still does, plus the transmit floor and the residual "
+                   "IQ image — in the closure "
                    "target's isolation view (per-tone EQ + genie CPE, "
                    "since 0.7.42; before, the TX LO phase noise's common "
                    "phase stayed in it, B38). This is the dominant in-band "
@@ -271,8 +302,13 @@ RESIDUAL_SPEC: dict[str, dict[str, str]] = {
                     "coefficients' drift; the two differ in both "
                     "directions and a file carries exactly one of them",
         "apply": "add a complex Gaussian error at this level relative to "
-                 "signal power (the number is a per-tone-equalized "
-                 "measurement). Valid at the calibration drive; "
+                 "signal power, on the occupied tones (the number is a "
+                 "per-tone-equalized in-band measurement: an error white "
+                 "over the whole FFT grid must carry fft_size / n_active "
+                 "times this in total, or it reads back low by that "
+                 "ratio -- 0.90 dB on 52 of 64 tones). Valid at the "
+                 "calibration drive and for waveforms inside the "
+                 "predistorter's trained envelope; "
                  "predistortion interacts with drive level, so re-derive "
                  "before using it far from that operating point.",
     },
@@ -527,10 +563,11 @@ def run_conditions(cfg, tx=None, rx=None, *, with_dpd: bool | None = None,
 def extract_residuals(results: list[dict]) -> dict[str, Any]:
     """The flat residual surface of a run: exactly the specced keys.
 
-    Returns ``{"values", "specification", "duplicates"}`` ready for
-    embedding.  ``specification`` carries only entries for keys that are
-    actually present, so a file never describes numbers it does not
-    ship; ``duplicates`` carries only pairs shipped in full.
+    Returns ``{"values", "specification", "duplicates", "contained"}``
+    ready for embedding.  ``specification`` carries only entries for
+    keys that are actually present, so a file never describes numbers it
+    does not ship; ``duplicates`` and ``contained`` carry only pairs
+    shipped in full.
     """
     values: dict[str, Any] = {}
     for r in results:
@@ -546,6 +583,8 @@ def extract_residuals(results: list[dict]) -> dict[str, Any]:
         "specification": {k: RESIDUAL_SPEC[k] for k in values},
         "duplicates": [list(pair) for pair in DUPLICATES
                        if all(k in values for k in pair)],
+        "contained": [list(pair) for pair in CONTAINED_IN
+                      if all(k in values for k in pair)],
     }
 
 

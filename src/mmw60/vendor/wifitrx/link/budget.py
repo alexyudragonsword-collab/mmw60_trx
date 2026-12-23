@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/link/budget.py
+# Vendored from wifi_trx_cal@fc4cefb8243a242a69442c4f8677827eddec7391: src/wifitrx/link/budget.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 # Cascade math adapted from receiver_link_budget:modules/{nf,ip3}_calculator.py
 # (Friis referred to the input; simplified to the wifitrx chain stages).

@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/cal/sequence.py
+# Vendored from wifi_trx_cal@fc4cefb8243a242a69442c4f8677827eddec7391: src/wifitrx/cal/sequence.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """Canonical power-up calibration sequence.
 
@@ -44,7 +44,7 @@ from ..waveform.preamble import (DEFAULT_CE_SMOOTH_TONES, apply_cfo, build_frame
 from .agc_cal import calibrate_agc
 from .base import CalResult
 from .deps import planned_steps, validate_order
-from .dpd_cal import calibrate_dpd
+from .dpd_cal import calibrate_dpd, dpd_training_config
 from .group_delay import verify_gd_estimate
 from .lpf_corner import calibrate_lpf_corner_rx, calibrate_lpf_corner_tx
 from .rx_dc import calibrate_rx_dc
@@ -402,7 +402,11 @@ def _step_runners(tx: TxChain, rx: RxChain, cfg: OFDMConfig,
         # observation therefore always uses the cold coupler point
         # (>= 40 dB, RX IM3 >= 57 dBc) even when the IQ/EVM observations
         # run at the hot 320 MHz cal point (34 dB, IM3 ~45 dBc).
-        wf = generate_ofdm(cfg)
+        #
+        # Trained on a burst with enough independent samples for its
+        # envelope to reach where traffic's does (B48): the scoring
+        # burst itself at 80 MHz and above, a longer one below.
+        wf = generate_ofdm(dpd_training_config(cfg))
         dpd_path = replace(path, atten_db=max(path.atten_db, 40.0))
         return calibrate_dpd(tx, rx, wf, dpd_path,
                              drive_scale=final_drive_scale,
