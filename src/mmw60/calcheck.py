@@ -97,6 +97,11 @@ class CalRun:
     dpd_kept: int | None = None                           # the DPD step's kept pass (0 = nothing written)
     dpd_before_db: float | None = None                    # PA-output EVM before / after the DPD step (its own readings)
     dpd_after_db: float | None = None
+    #: the burst the DPD step trained on, as the step recorded it (wifitrx 0.7.53: at least 6528
+    #: Nyquist-rate samples, so it is longer than the capture when the capture is shorter than that;
+    #: the other steps and both scorings keep ``n_symbols``).  None without the step.
+    dpd_train_symbols: int | None = None
+    dpd_train_peak_db: float | None = None                # that burst's peak over its rms
     #: the calibrated chains, the scoring waveform, the loopback and the drive the run ended with
     #: (``loopback_views``); None when the cell had no scoring waveform
     chains: tuple | None = field(default=None, repr=False, compare=False)
@@ -286,6 +291,8 @@ def run_cal_on(tx, rx, path: LoopbackPath, k: int, bw_eff: float, oversampling: 
                 run.dpd_kept = int(res.estimated.get("kept_iteration", 0))
                 run.dpd_before_db = float(res.metrics_before.get("evm_db", np.nan))
                 run.dpd_after_db = float(res.metrics_after.get("evm_db", np.nan))
+                run.dpd_train_symbols = int(res.estimated["train_symbols"])
+                run.dpd_train_peak_db = float(res.estimated["train_peak_db"])
             if name == "final_loopback_evm":
                 run.evm_after_db = float(res.metrics_after.get("evm_db", np.nan))
                 run.final_views = {key: float(res.metrics_after[key]) for key in FINAL_VIEWS

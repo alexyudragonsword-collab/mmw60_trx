@@ -901,6 +901,8 @@ def calibration_from_runs(runs: list, fe: Frontend60, st: dict | None = None) ->
             "backoff_db": None if run.pout_dbm is None else fe.psat_dbm - run.pout_dbm,
             "evm_before_db": run.evm_before_db, "evm_after_db": run.evm_after_db,
             "capture_symbols": run.n_symbols, "capture_samples": run.capture_samples,
+            # the DPD step's own burst (longer than the capture when the capture is short); None without the step
+            "dpd_train_symbols": run.dpd_train_symbols,
             "modem_view": ({k: fv.get(k) for k in ("evm_modem_db", "tx_evm_modem_db", "rx_evm_modem_db", "rx_nf_db")}
                            if fv else None),
             "three_views": views})
