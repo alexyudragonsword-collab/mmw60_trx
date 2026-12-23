@@ -259,8 +259,10 @@ def test_the_baseline_calibration_is_the_accepted_example_03():
                 assert f[3:5] == [cell["metric"], f"{cell['value']:.2f}"], (col, step["step"])
             n += 1
     assert n == 6 * 12
-    # 11ac 20 MHz base (80 samples a symbol): 82 symbols at every K; 11be 80 MHz (1088): the capture's 8
-    assert trained == [82, 82, 82, 82, 82, 8] and rep["dpd_min_train_samples"] == 6528
+    # the fewest symbols that hold 6528 Nyquist-rate samples, by the FFT the column's waveform has: K = 1 and
+    # K = 32 on the 20 MHz base are 64-point (80 samples a symbol) -> 82; K = 4 / 8 are wifitrx's own 80 / 160 MHz
+    # waveforms (320 / 640) -> 21 / 11; K = 16 (320 MHz) and the 11be 80 MHz base already hold them in 8
+    assert trained == [82, 21, 11, 8, 82, 8] and rep["dpd_min_train_samples"] == 6528
     irr = rep["irr_after_cal_db"]
     assert (f"{irr['20000000.0']:.1f}", f"{irr['80000000.0']:.1f}") == ("53.6", "53.8")
 
