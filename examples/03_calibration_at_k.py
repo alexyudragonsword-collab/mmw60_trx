@@ -103,6 +103,9 @@ def main(argv=None) -> int:
         print(f"  scoring waveform: {run.waveform}; loopback EVM before/after: "
               f"{'—' if run.evm_before_db is None else f'{run.evm_before_db:.1f}'} / "
               f"{'—' if run.evm_after_db is None else f'{run.evm_after_db:.1f}'} dB  [{time.time() - t0:.0f}s]")
+        if run.dpd_train_symbols is not None:
+            print(f"  capture: {run.n_symbols} symbols; the DPD step trained on {run.dpd_train_symbols} "
+                  f"(peak {run.dpd_train_peak_db:.2f} dB over rms)")
         if run.final_views:
             v = run.final_views
             print(f"  final EVM as a standard receiver reads it: loopback {v['evm_modem_db']:.1f}, TX alone "

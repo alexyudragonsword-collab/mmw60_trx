@@ -42,6 +42,7 @@ from .config import AY_WAVEFORMS, Mmw60Config, zero_if_60ghz
 from .frontend import Frontend60
 from .frontend.array60 import Array60
 from .frontend.grid import pa_isolated_evm_db
+from .vendor.wifitrx.cal.dpd_cal import DPD_MIN_TRAIN_SAMPLES
 
 #: bump when the shape of a report changes: an envelope of another schema is never fresh
 SCHEMA = 2            # 2 (2026-11-21): the LO models are a part of their own (``table.lo``)
@@ -908,6 +909,8 @@ def calibration_from_runs(runs: list, fe: Frontend60, st: dict | None = None) ->
             "three_views": views})
     return _json({
         "kind": "calibration", "study": study(st), "engine": ENGINE_BANNER, "columns": cols, "steps": steps,
+        # the fewest Nyquist-rate samples wifitrx's DPD step trains on (its own constant)
+        "dpd_min_train_samples": int(DPD_MIN_TRAIN_SAMPLES),
         "irr_after_cal_db": calcheck.irr_after_cal(runs),
         "status_rule": {"status_wifitrx": "wifitrx's own verdict of the step on that run",
                         "status_summary": "wifitrx's verdict, and additionally 'degraded' when an ok step's dB metric "
