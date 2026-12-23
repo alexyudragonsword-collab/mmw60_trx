@@ -1,0 +1,18 @@
+# Test files that reach no decoder kernel: the same with the JIT on or off.
+# The CI job with the JIT off leaves them out (pytest --decoding-only); the jobs with the JIT on
+# run them in a process of their own (pytest --kernel-free-only), where a listed test that
+# decodes, starts another interpreter or uses a fixture that did either fails (tests/conftest.py).
+# Written by tools/ci_split.py from a pytest --decoding-report of the whole suite; do not edit by
+# hand, and a file that is not here simply runs everywhere.
+# The report it was written from: 537 tests in 35 files, 1858 s with the JIT off;
+# these 10 files hold 92 tests and 190 s of it.
+test_array60.py
+test_arrayreport.py
+test_ay_cfo_residual.py
+test_ay_report.py
+test_ay_skeleton.py
+test_calcheck.py
+test_models.py
+test_pa60.py
+test_pamemory.py
+test_release.py

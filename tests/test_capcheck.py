@@ -102,6 +102,59 @@ def test_topology_a_needs_no_hand_off_and_a_behavioural_row_has_no_calibrated_ch
     assert compare.calibrated_link(behavioural, fe) is None
 
 
+def test_the_raw_link_is_the_chain_as_built_and_either_link_can_keep_the_rows_channel(fe):
+    s = _row(4)
+    raw = compare.raw_link(s.cfg, fe)
+    assert raw.cfg == dc.replace(s.cfg, channel=ChannelConfig(model="flat")) and raw.frontend is fe
+    # the uncalibrated column's reading, to the bit: the link the table's time-domain check builds
+    built = LinkSim(raw.cfg, frontend=fe)
+    a, b = (np.random.default_rng(raw.cfg.seed) for _ in range(2))
+    assert [raw.packet(None, a).rx.evm_db for _ in range(2)] == [built.packet(None, b).rx.evm_db for _ in range(2)]
+    # the row's own channel instead of the flat one: the preset's, on the same chains
+    assert s.cfg.channel.model == "tdl_exp"
+    for link in (compare.raw_link, compare.calibrated_link):
+        assert link(s.cfg, fe, flat=False).cfg == s.cfg
+    kept, flat = compare.calibrated_link(s.cfg, fe, flat=False), compare.calibrated_link(s.cfg, fe)
+    # the calibration never saw the channel: the same corrections on both
+    assert json.dumps(kept.tx.correction_state(), sort_keys=True, default=str) \
+        == json.dumps(flat.tx.correction_state(), sort_keys=True, default=str)
+    assert kept.tx.correction_state() != compare.raw_link(s.cfg, fe).tx.correction_state()
+    assert capcheck.LINKS == {"calibrated": compare.calibrated_link, "raw": compare.raw_link}
+
+
+def test_the_ay_rows_run_on_the_tables_one_ay_calibration(fe):
+    sch = capcheck.ay_schemes()
+    assert [s.waveform for s in sch] == ["ay_ofdm", "ay_sc"] and compare.ay_calibration_config() == sch[0].cfg
+    from mmw60.ay import coding
+    for s in sch:
+        cfg = capcheck.ay_config(s.cfg, 12)
+        # the packet the ay thresholds were measured with: a 4096-byte PSDU in whole codewords
+        assert cfg.ay.mcs == 12 and cfg.ay.units == coding.threshold_config(12, waveform=s.waveform).ay.units
+        assert dc.replace(cfg, ay=s.cfg.ay) == s.cfg
+
+
+def test_a_sweep_can_ask_for_the_raw_chain_the_rows_channel_and_the_ay_packet(monkeypatch):
+    seen = []
+    monkeypatch.setattr(curves, "_run", lambda d: seen.append(d) or {"name": d["name"], "snr_at_target": None})
+    cfg, ref = _coded(), capcheck.reference_config()
+    curves.run_curves([curves.CurveSpec("cal", cfg, [20.0], 1, 1, calibrated_on=ref),
+                       curves.CurveSpec("other", cfg, [20.0], 1, 1, calibrated_on=ref, chain="raw",
+                                        keep_channel=True, packet="ay_coded")], log=lambda s: None)
+    # the three keys exist only where they are asked for: the stored check's cache keys stay what they were
+    assert not {"chain", "keep_channel", "packet"} & set(seen[0])
+    assert (seen[1]["chain"], seen[1]["keep_channel"], seen[1]["packet"]) == ("raw", True, "ay_coded")
+
+
+def test_an_unknown_packet_or_chain_is_refused_not_ignored():
+    cfg, ref = _coded(), capcheck.reference_config()
+    base = {"name": "x", "cfg": cfg.to_dict(), "snr_db": [19.0], "max_packets": 1, "min_errors": 1,
+            "stop_below": 1e-3, "tags": {}, "target": 1e-2, "calibrated_on": ref.to_dict()}
+    with pytest.raises(KeyError):
+        curves._run(dict(base, chain="half-calibrated"))
+    with pytest.raises(ValueError, match="unknown packet"):
+        curves._run(dict(base, packet="uncoded"))
+
+
 # ---- the sweep on a ready link ------------------------------------------------------------------
 def _coded(k=4, mcs=6):
     c = dc.replace(zero_if_60ghz(k=k, standard="11be", bandwidth_hz=BW), channel=ChannelConfig(model="flat"))
@@ -187,6 +240,14 @@ def test_symbol_spread_reads_the_links_own_packets(fe):
     assert 0.4 < sp["worst_symbol_db"] - sp["evm_db"] < 1.2                  # measured 0.75 (40 packets)
     # the tail figure is a packet's worst symbol, taken over the packets: between their mean and the worst of all
     assert sp["worst_symbol_db"] < sp["worst_symbol_p99_db"] <= sp["symbol_max_db"]
+    # each symbol's error in two parts: what one rotation of the symbol takes out, and the rest.  They add up.
+    lin = lambda v: 10 ** (v / 10)                                            # noqa: E731
+    assert lin(sp["common_db"]) + lin(sp["rest_db"]) == pytest.approx(lin(sp["evm_db"]), rel=1e-9)
+    assert sp["rest_db"] < sp["evm_db"] and 0.0 < sp["worst_common_share"] < 1.0
+    # on this chain the pilots leave little behind: the common part is 15.8 dB under the error, 4 % of
+    # the packets' worst symbols (measured -36.05 against -20.23 dB, share 0.044; six packets)
+    assert -19.0 < sp["common_db"] - sp["evm_db"] < -12.5 and sp["worst_common_share"] < 0.12
+    assert sp["rest_worst_p99_db"] > sp["rest_db"] + 0.4                      # measured 1.18 dB
 
 
 def test_lo_off_changes_the_phase_noise_and_nothing_else():
@@ -248,6 +309,28 @@ def test_symbol_spread_of_white_noise_is_the_white_figure():
     sp = capcheck.symbol_spread(Noisy, 12)
     assert sp["evm_db"] == pytest.approx(-20.0, abs=0.25)
     assert sp["symbol_std_db"] == pytest.approx(sp["white_std_db"], rel=0.35)
+    # white noise has no common rotation of its own; what one rotation a symbol takes out here is what
+    # the receiver's two estimates leave.  Measured under the error (12 packets, 20 dB): pilot tracking
+    # on (the preset, 17 symbols combined) -20.1 dB; tracking off, the preamble's CFO estimate alone
+    # -15.0 dB; both off -31.8 dB, the least-squares rotation of noise itself: one real number of a
+    # symbol's 2 x 980, -32.9 dB
+    assert sp["common_db"] - sp["evm_db"] == pytest.approx(-20.1, abs=1.0)
+    assert sp["rest_db"] == pytest.approx(sp["evm_db"], abs=0.06) and sp["worst_common_share"] < 0.03
+    assert sp["rest_symbol_std_db"] == pytest.approx(sp["symbol_std_db"], rel=0.1)        # 0.125 against 0.132
+
+    def noisy(**rx):
+        on = LinkSim(dc.replace(ideal, rx=dc.replace(ideal.rx, **rx)))
+
+        class Link:
+            cfg, phy, transmit = on.cfg, on.phy, on.transmit
+
+            @staticmethod
+            def impair(x, rng, snr_db):
+                return on.impair(x, rng, 20.0)
+        got = capcheck.symbol_spread(Link, 12)
+        return got["common_db"] - got["evm_db"]
+    assert noisy(cpe_tracking=False) == pytest.approx(-15.0, abs=1.0)
+    assert noisy(cpe_tracking=False, cfo_estimation="off") == pytest.approx(-10 * math.log10(2 * 980), abs=1.5)
 
 
 # ---- the verdict --------------------------------------------------------------------------------
@@ -307,6 +390,25 @@ def test_the_thresholds_own_interval_is_carried_into_the_verdict():
     assert free["margin_measured_ci_db"][1] is None and free["verdict"] in ("holds", "on the line")
 
 
+def test_over_line_reads_both_intervals_corner_to_corner():
+    t, m = spec.per_threshold_db("11be", BW, 6), 3.0
+    at = lambda floor: capcheck.required_snr_db(t, floor)                   # noqa: E731
+    over = lambda floor: -floor - (t + m)                                     # noqa: E731
+    # no interval at all: the point decides
+    assert capcheck.over_line(t, None, None, 0.2, m) == (0.2, 0.2, "holds")
+    assert capcheck.over_line(t, None, None, -0.2, m) == (-0.2, -0.2, "does not hold")
+    # the crossing's interval alone
+    low, high, verdict = capcheck.over_line(t, None, [at(-20.2), at(-19.2)], 0.0, m)
+    assert (low, high) == (pytest.approx(over(-19.2)), pytest.approx(over(-20.2))) and verdict == "on the line"
+    assert capcheck.over_line(t, None, [at(-21.0), at(-20.0)], 0.0, m)[2] == "holds"
+    assert capcheck.over_line(t, None, [at(-19.5), at(-19.0)], 0.0, m)[2] == "does not hold"
+    # the threshold's own interval widens it: the line moves with T, and so does the floor read back through it
+    wide = capcheck.over_line(t, [t - 0.1, t + 0.1], [at(-20.2), at(-19.2)], 0.0, m)
+    assert wide[0] < low and wide[1] > high
+    # a crossing at or under the ideal threshold leaves no floor at all: nothing to hold the cap back
+    assert capcheck.over_line(t, None, [t - 0.2, at(-20.0)], 0.0, m)[1] == math.inf
+
+
 def test_a_sweep_that_never_crosses_gives_no_verdict_on_the_cap():
     r = _filled(None, None)
     assert r["verdict"] == "no crossing" and r["cap_measured"] is None and r["floor_eq_db"] is None
@@ -325,9 +427,14 @@ def test_summary_counts_every_row_once():
     assert s["floor_gap_db"]["above"] is None
     # rows without the symbol-by-symbol reading leave its lines empty
     assert s["tail_over_evm_db"] == {"lo_on": None, "lo_off": None} and s["floor_eq_minus_tail_db"] is None
-    a["spread"] = {"evm_db": -20.3, "worst_symbol_db": -19.6, "worst_symbol_p99_db": -18.5}
-    a["spread_lo_off"] = {"evm_db": -22.1, "worst_symbol_db": -21.5, "worst_symbol_p99_db": -20.6}
+    assert s["parts"] == {"rest_tail_db": {"lo_on": None, "lo_off": None}, "worst_common_share": None}
+    a["spread"] = {"evm_db": -20.3, "worst_symbol_db": -19.6, "worst_symbol_p99_db": -18.5, "rest_db": -21.0,
+                   "rest_worst_p99_db": -20.1, "worst_common_share": 0.4}
+    a["spread_lo_off"] = {"evm_db": -22.1, "worst_symbol_db": -21.5, "worst_symbol_p99_db": -20.6, "rest_db": -22.2,
+                          "rest_worst_p99_db": -21.9, "worst_common_share": 0.1}
     s = capcheck.summary({"rows": [a, b]})
+    assert s["parts"]["rest_tail_db"] == {"lo_on": [pytest.approx(0.9)] * 2, "lo_off": [pytest.approx(0.3)] * 2}
+    assert s["parts"]["worst_common_share"] == [0.4, 0.4]
     assert s["tail_over_evm_db"]["lo_on"] == [pytest.approx(1.8)] * 2
     assert s["tail_over_evm_db"]["lo_off"] == [pytest.approx(1.5)] * 2
     assert s["floor_eq_minus_tail_db"] == [pytest.approx(-20.6 + 18.5)] * 2
@@ -355,48 +462,64 @@ def test_build_quick_runs_one_row_end_to_end_and_is_json_safe():
 
 
 # ---- the accepted rows as a data-table entry, and the mark the comparison table takes from it ------
-ACCEPTED = REPO / "examples" / "expected" / "17_decoder_cap_on_calibrated_chains.txt"
 KEY = "derived.decoder_cap_per_check"
 
 
-def _section(n: int) -> list[str]:
-    """The table lines of section ``n`` of the accepted output (between its header line and its footnote)."""
-    text = ACCEPTED.read_text(encoding="utf-8").splitlines()
-    start = next(i for i, ln in enumerate(text) if ln.startswith(f"== {n}. "))
-    return text[start + 2:start + 2 + len(capcheck.schemes())]
+#: the entry's rows in order: example 17's 11be rows, then example 18 part A's 11ac rows that have a cap
+ENTRY_PARTS = (("11be", "17_decoder_cap_on_calibrated_chains.txt", ""), ("11ac", "18_decoder_cap_coverage.txt", "A"))
+
+
+def _section(name: str, tag: str, n: int, rows: int) -> list[str]:
+    """The table lines of section ``tag + n`` of an accepted output (after its header line)."""
+    text = (REPO / "examples" / "expected" / name).read_text(encoding="utf-8").splitlines()
+    start = next(i for i, ln in enumerate(text) if ln.startswith(f"== {tag}{n}. "))
+    return text[start + 2:start + 2 + rows]
 
 
 def test_the_entry_is_the_accepted_output_digit_for_digit():
-    """data/spec: derived.decoder_cap_per_check against ``examples/expected/17_…txt``: the floor of
-    section 2 and every column of section 4, as printed."""
+    """data/spec: derived.decoder_cap_per_check against ``examples/expected/17_…txt`` (the 11be rows)
+    and part A of ``18_…txt`` (the 11ac rows): the floor of section 2 and every column of section 4,
+    as printed."""
     e = spec.survey(KEY)
     v = e.value
-    assert e.source == "derived" and ACCEPTED.name in e.cite and KEY == compare.PER_CHECK_KEY
-    labels = [s.label for s in capcheck.schemes()]
-    assert v["label"] == labels and all(len(v[k]) == 9 for k in v if k != "margin_db")
-    for i, (two, four) in enumerate(zip(_section(2), _section(4))):
-        assert two.startswith(labels[i] + " ") and four.startswith(labels[i] + " ")
-        f2, f4 = two[50:].split(), four[50:].split()
-        assert f2[0] in ("run_cal_at", "chip_as_built")
-        assert (float(f2[1]), f2[2]) == (v["floor_db"][i], f"MCS{v['cap'][i]}")
-        # cap (table), eq. floor, cap (PER), over its line "+0.22 dB", interval "[+0.07, +0.39]", verdict
-        assert f4[0] == f"MCS{v['cap'][i]}" and float(f4[1]) == v["floor_eq_db"][i]
-        assert f4[2] == f"MCS{v['cap_per'][i]}"
-        assert (float(f4[3]), f4[4]) == (v["over_line_db"][i], "dB")
-        assert float(f4[5].strip("[,")) == v["over_line_low_db"][i]
-        assert float(f4[6].strip("]")) == v["over_line_high_db"][i]
-        assert " ".join(f4[7:]) == v["verdict"][i]
-    assert [v["verdict"].count(k) for k in ("holds", "on the line", "does not hold")] == [4, 1, 4]
+    assert e.source == "derived" and KEY == compare.PER_CHECK_KEY
+    assert all(name in e.cite for _, name, _ in ENTRY_PARTS)
+    assert all(len(v[k]) == 18 for k in v if k != "margin_db") and len(set(v["label"])) == 18
+    i = 0
+    for std, name, tag in ENTRY_PARTS:
+        labels = [lab for lab in (s.label for s in capcheck.schemes(std)) if lab in v["label"]]
+        # every row of the standard that has a cap is there; the one 11ac row without is not
+        absent = [s.label for s in capcheck.schemes(std) if s.label not in labels]
+        assert absent == ([] if std == "11be" else ["be_upclocked 11ac 20M K=1 @60.48 GHz"])
+        assert v["label"][i:i + len(labels)] == labels and len(labels) == 9
+        for two, four in zip(_section(name, tag, 2, 9), _section(name, tag, 4, 9)):
+            lab = v["label"][i]
+            assert two.startswith(lab + " ") and four.startswith(lab + " ")
+            f2, f4 = two[50:].split(), four[50:].split()
+            assert f2[0] in ("run_cal_at", "chip_as_built")
+            assert (float(f2[1]), f2[2]) == (v["floor_db"][i], f"MCS{v['cap'][i]}")
+            # cap (table), eq. floor, cap (PER) "MCS4" or "MCS4-5", over its line "+0.22 dB", interval, verdict
+            assert f4[0] == f"MCS{v['cap'][i]}" and float(f4[1]) == v["floor_eq_db"][i]
+            assert f4[2].split("-")[0] == f"MCS{v['cap_per'][i]}"
+            assert (float(f4[3]), f4[4]) == (v["over_line_db"][i], "dB")
+            assert float(f4[5].strip("[,")) == v["over_line_low_db"][i]
+            assert float(f4[6].strip("]")) == v["over_line_high_db"][i]
+            assert " ".join(f4[7:]) == v["verdict"][i]
+            i += 1
+    assert i == 18
+    assert [v["verdict"][:9].count(k) for k in ("holds", "on the line", "does not hold")] == [4, 1, 4]
+    assert v["verdict"][9:] == ["holds"] * 9
 
 
 def test_the_entry_stands_on_the_tables_own_thresholds_and_margin():
     """What would make the stored check stale without a number in it moving: a re-measured
     threshold, or another margin for the rule."""
     v = spec.value(KEY)
-    by = {s.label: s.cfg for s in capcheck.schemes()}
+    by = {s.label: (std, s.cfg) for std in ("11be", "11ac") for s in capcheck.schemes(std)}
     assert v["margin_db"] == spec.value("assumed.decoder_cap_margin_db")
     for i, lab in enumerate(v["label"]):
-        t = spec.per_threshold_db("11be", by[lab].phy.bandwidth_hz, v["cap"][i])
+        std, cfg = by[lab]
+        t = spec.per_threshold_db(std, cfg.phy.bandwidth_hz, v["cap"][i])
         assert v["threshold_db"][i] == t
         # the columns agree with each other at the printed two decimals
         assert v["over_line_db"][i] == pytest.approx(-v["floor_eq_db"][i] - (t + v["margin_db"]), abs=0.011)
@@ -404,7 +527,7 @@ def test_the_entry_stands_on_the_tables_own_thresholds_and_margin():
         want = ("holds" if v["over_line_low_db"][i] >= 0 else "on the line" if v["over_line_high_db"][i] >= 0
                 else "does not hold")
         assert v["verdict"][i] == want
-        assert v["cap_per"][i] == decoder_cap(v["floor_eq_db"][i], "11be", by[lab].phy.bandwidth_hz)["mcs"]
+        assert v["cap_per"][i] == decoder_cap(v["floor_eq_db"][i], std, cfg.phy.bandwidth_hz)["mcs"]
 
 
 def test_accepted_puts_a_full_size_report_into_the_entrys_shape():
@@ -446,8 +569,301 @@ def test_the_mark_is_kept_only_on_the_chain_that_was_swept():
     assert compare.per_checked_cap(lab, floor, 6, 3.0) == got
     assert compare.per_checked_cap(lab, None, 6) is None and compare.per_checked_cap(lab, floor, None) is None
     # a row that was never swept, whatever it reads; and the neighbour's floor under this row's name
-    assert compare.per_checked_cap("be_upclocked 11ac 20M K=8 @60.48 GHz", floor, 6) is None
+    assert compare.per_checked_cap("be_upclocked 11ac 20M K=1 @60.48 GHz", floor, 6) is None    # it has no cap
+    assert compare.per_checked_cap("be_upclocked 11be 160M K=4 @60.48 GHz", floor, 6) is None   # not a row
+    # an 11ac row is found under its own floor and cap, not under an 11be row's
+    j = v["label"].index("be_upclocked 11ac 20M K=8 @60.48 GHz")
+    assert compare.per_checked_cap(v["label"][j], floor, 6) is None
+    assert compare.per_checked_cap(v["label"][j], v["floor_db"][j], 4)["verdict"] == "holds"
     assert compare.per_checked_cap(lab, v["floor_db"][i + 1], 6) is None
     # every swept row is found from its own printed floor
     for j, name in enumerate(v["label"]):
         assert compare.per_checked_cap(name, v["floor_db"][j], v["cap"][j])["verdict"] == v["verdict"][j]
+
+
+# ---- the two 802.11ay rows: the stored check, its mark and the block profile ----------------------
+ACCEPTED_18 = REPO / "examples" / "expected" / "18_decoder_cap_coverage.txt"
+AY_KEY = "derived.ay_decoder_cap_per_check"
+
+
+def _part_b(text: str) -> dict:
+    """Part B of example 18's output: per row its screen lines (section B2) and sweep lines (B3)."""
+    lines = text.splitlines()
+    a = next(i for i, ln in enumerate(lines) if ln.startswith("== B2. "))
+    b = next(i for i, ln in enumerate(lines) if ln.startswith("== B3. "))
+    c = next(i for i, ln in enumerate(lines) if ln.startswith("== B4. "))
+    out = {}
+    for lab in (s.label for s in capcheck.ay_schemes()):
+        scr = [ln[len(lab):].split() for ln in lines[a:b] if ln.startswith(lab + " ") and "/" in ln]
+        swp = [ln[len(lab):].split() for ln in lines[b:c] if ln.startswith(lab + " ") and "[" in ln]
+        out[lab] = {"screens": scr, "sweeps": {int(f[0]): f for f in swp},
+                    "bottom": next(ln for ln in lines[c:] if ln.startswith(lab + ": "))}
+    return out
+
+
+def test_the_ay_entry_is_the_accepted_output_digit_for_digit():
+    """data/spec: derived.ay_decoder_cap_per_check against part B of ``examples/expected/18_…txt``."""
+    e = spec.survey(AY_KEY)
+    v = e.value
+    assert e.source == "derived" and ACCEPTED_18.name in e.cite and AY_KEY == compare.AY_PER_CHECK_KEY
+    b = _part_b(ACCEPTED_18.read_text(encoding="utf-8"))
+    assert v["label"] == list(b) and all(len(v[k]) == 2 for k in v if k not in ("margin_db", "packets_no_noise"))
+    for i, lab in enumerate(v["label"]):
+        top = b[lab]["screens"][0]                 # MCS modulation rate Mb/s T floor +x.xx dB errors EVM ...
+        lost, sent = map(int, top[8].split("/"))
+        assert (int(top[0]), float(top[4]), float(top[5])) == (v["cap"][i], v["threshold_db"][i], v["floor_db"][i])
+        assert (lost, sent) == (v["lost_no_noise"][i], v["packets_no_noise"])
+        assert b[lab]["bottom"].startswith(f"{lab}: the table's cap MCS{v['cap'][i]} — {v['verdict'][i]}; "
+                                           f"by PER: MCS{v['cap_per'][i]}")
+        for mcs_, eq, over, lo, hi, verdict in (
+                (v["cap"][i], v["floor_eq_db"][i], v["over_line_db"][i], v["over_line_low_db"][i],
+                 v["over_line_high_db"][i], v["verdict"][i]),
+                (v["cap_per"][i], None, v["cap_per_over_line_db"][i], v["cap_per_over_line_low_db"][i],
+                 v["cap_per_over_line_high_db"][i], v["cap_per_verdict"][i])):
+            f = b[lab]["sweeps"].get(mcs_)
+            if f is None:                           # not swept: lost with no noise
+                assert verdict == "error floor" and (eq, over, lo, hi) == (None, None, None, None)
+                continue
+            # MCS T predicted measured [a, b] eq.floor +x.xx dB [lo, hi] verdict
+            assert (float(f[7]), f[8]) == (over, "dB") and " ".join(f[11:]) == verdict
+            assert (float(f[9].strip("[,")), float(f[10].strip("]"))) == (lo, hi)
+            assert eq is None or float(f[6]) == eq
+        rate = next(float(f[3]) for f in b[lab]["screens"] if int(f[0]) == v["cap_per"][i])
+        assert round(v["cap_per_rate_mbps"][i]) == rate
+    assert v["verdict"] == ["does not hold", "error floor"] and v["cap_per"] == [17, 16]
+
+
+def test_the_ay_entry_stands_on_the_tables_own_thresholds_and_margin():
+    from mmw60.ay import edmg
+    v = spec.value(AY_KEY)
+    assert v["margin_db"] == spec.value("assumed.decoder_cap_margin_db")
+    for i, s in enumerate(capcheck.ay_schemes()):
+        t, _ = edmg.threshold_db(s.waveform, v["cap"][i], LinkSim(s.cfg).phy.occupied_bw_hz)
+        assert v["threshold_db"][i] == t
+        if v["over_line_db"][i] is not None:
+            assert v["over_line_db"][i] == pytest.approx(-v["floor_eq_db"][i] - (t + v["margin_db"]), abs=0.011)
+            assert v["over_line_low_db"][i] <= v["over_line_db"][i] <= v["over_line_high_db"][i]
+        # an error floor has no reading; the PER's own MCS is slower than the table's cap and was swept
+        assert (v["verdict"][i] == "error floor") == (v["over_line_db"][i] is None) == (v["lost_no_noise"][i] > 4)
+        assert v["cap_per_over_line_high_db"][i] >= 0 and v["cap_per_verdict"][i] in ("holds", "on the line")
+
+
+def _ay_report(quick=False, chain="calibrated"):
+    def check(mcs_, lost, over, ci, verdict, eq, rate):
+        return {"mcs": mcs_, "floor_db": -24.3541, "threshold_db": 20.18, "rate_mbps": rate,
+                "screen": {"errors": lost, "packets": 400}, "floor_eq_db": eq, "margin_measured_db": over,
+                "margin_measured_ci_db": ci, "verdict": verdict}
+    row = {"label": "a row", "cap": 21, "cap_per": 16, "verdict": "error floor",
+           "checks": [check(21, 131, None, None, "error floor", None, 8085.0),
+                      check(18, 3, -1.7812, [-1.93, -1.4], "does not hold", -16.829, 5775.0),
+                      check(16, 0, 0.5949, [-0.4561, 1.1449], "on the line", -17.9351, 5390.0)]}
+    return {"header": {"quick": quick, "chain": chain, "cap_margin_db": 3.0, "screen_packets": 400}, "rows": [row]}
+
+
+def test_accepted_ay_puts_a_full_size_report_into_the_entrys_shape():
+    got = capcheck.accepted_ay(_ay_report())
+    assert got == {"label": ["a row"], "cap": [21], "floor_db": [-24.35], "threshold_db": [20.18],
+                   "lost_no_noise": [131], "floor_eq_db": [None], "over_line_db": [None], "over_line_low_db": [None],
+                   "over_line_high_db": [None], "verdict": ["error floor"], "cap_per": [16],
+                   "cap_per_rate_mbps": [5390.0], "cap_per_over_line_db": [0.59], "cap_per_over_line_low_db": [-0.46],
+                   "cap_per_over_line_high_db": [1.14], "cap_per_verdict": ["on the line"], "packets_no_noise": 400,
+                   "margin_db": 3.0}
+    assert set(got) == set(spec.value(AY_KEY))
+    with pytest.raises(ValueError, match="quick"):
+        capcheck.accepted_ay(_ay_report(quick=True))
+    with pytest.raises(ValueError, match="calibrated"):
+        capcheck.accepted_ay(_ay_report(chain="raw"))
+    wrong = _ay_report()
+    wrong["rows"][0]["checks"].reverse()
+    with pytest.raises(ValueError, match="first check"):
+        capcheck.accepted_ay(wrong)
+    none = _ay_report()
+    none["rows"][0]["cap_per"] = None                  # no swept MCS carried
+    got = capcheck.accepted_ay(none)
+    assert got["cap_per"] == [None] and got["cap_per_verdict"] == [None] and got["cap_per_rate_mbps"] == [None]
+
+
+def test_accepted_takes_several_reports_into_one_entry_and_refuses_a_mix():
+    row = {"label": "a row", "floor_db": -20.3416, "cap": 6, "floor_eq_db": -19.7349, "cap_measured": 6,
+           "margin_measured_db": 0.1036, "margin_measured_ci_db": [-0.0219, 0.2833], "verdict": "on the line",
+           "checks": [{"threshold_db": 16.63}]}
+    one = {"header": {"quick": False, "cap_margin_db": 3.0}, "rows": [row]}
+    two = {"header": {"quick": False, "cap_margin_db": 3.0, "chain": "calibrated"}, "rows": [dict(row, label="b")]}
+    got = capcheck.accepted(one, two)
+    assert got["label"] == ["a row", "b"] and got["cap"] == [6, 6] and got["margin_db"] == 3.0
+    with pytest.raises(ValueError, match="two of the reports"):
+        capcheck.accepted(one, one)
+    with pytest.raises(ValueError, match="calibrated"):
+        capcheck.accepted(one, {"header": dict(two["header"], chain="raw"), "rows": two["rows"]})
+    with pytest.raises(ValueError, match="margins"):
+        capcheck.accepted(one, {"header": dict(two["header"], cap_margin_db=2.0), "rows": two["rows"]})
+    with pytest.raises(ValueError, match="quick"):
+        capcheck.accepted(one, {"header": dict(two["header"], quick=True), "rows": two["rows"]})
+
+
+def test_the_ay_mark_is_kept_only_on_the_chain_that_was_swept():
+    v = spec.value(AY_KEY)
+    lab, cap, floor = v["label"][1], v["cap"][1], v["floor_db"][1]
+    got = compare.ay_per_checked_cap(lab, cap, floor)
+    assert got == {"mcs": 16, "rate_mbps": 5390.0, "verdict": "error floor", "over_line_db": None,
+                   "over_line_ci_db": None, "lost": 131, "packets": 400, "mcs_over_line_db": 0.59,
+                   "mcs_over_line_ci_db": (-0.46, 1.14), "mcs_verdict": "on the line"}
+    assert compare.ay_per_checked_cap(lab, cap, floor + 0.01) == got
+    assert compare.ay_per_checked_cap(lab, cap, floor - 0.01) == got
+    assert compare.ay_per_checked_cap(lab, cap, floor + 0.02) is None
+    assert compare.ay_per_checked_cap(lab, cap, floor - 0.02) is None
+    assert compare.ay_per_checked_cap(lab, cap - 1, floor) is None
+    assert compare.ay_per_checked_cap(lab, cap, floor, 2.0) is None
+    assert compare.ay_per_checked_cap(lab, cap, floor, 3.0) == got
+    assert compare.ay_per_checked_cap(lab, None, floor) is None and compare.ay_per_checked_cap(lab, cap, None) is None
+    assert compare.ay_per_checked_cap(v["label"][0], cap, floor) is None           # the other row's chain
+    assert compare.ay_per_checked_cap("ay_sc EDMG channel 3 @62.64 GHz", cap, floor) is None
+    ofdm = compare.ay_per_checked_cap(v["label"][0], v["cap"][0], v["floor_db"][0])
+    assert (ofdm["mcs"], ofdm["verdict"], ofdm["over_line_db"], ofdm["over_line_ci_db"], ofdm["lost"]) \
+        == (17, "does not hold", -1.0, (-1.15, -0.88), 0)
+
+
+def test_the_ay_rows_of_the_table_carry_the_mark_and_lose_it_with_the_chain(fe):
+    """``compare.evaluate_ay``: the six fields beside the calibrated decoder cap, from the stored
+    check; another back-off is another chain and takes the mark away, the cap staying the table's."""
+    sch = capcheck.ay_schemes()
+    rows = {s.waveform: compare.evaluate_ay(s, fe) for s in sch}
+    r = rows["ay_sc"]
+    assert (r["dec_mcs_cal"], r["dec_mcs_cal_per"], r["dec_rate_cal_per_mbps"], r["dec_cal_per_verdict"],
+            r["dec_cal_per_margin_db"], r["dec_cal_per_margin_ci_db"], r["dec_cal_per_lost"]) \
+        == (21, 16, 5390.0, "error floor", None, None, [131, 400])
+    r = rows["ay_ofdm"]
+    assert (r["dec_mcs_cal"], r["dec_mcs_cal_per"], r["dec_cal_per_verdict"], r["dec_cal_per_margin_db"],
+            r["dec_cal_per_margin_ci_db"], r["dec_cal_per_lost"]) == (18, 17, "does not hold", -1.0, [-1.15, -0.88],
+                                                                      [0, 400])
+    json.dumps(rows)
+    # the mark does not replace the reading: the rate and the power block stay the table's cap's
+    assert rows["ay_sc"]["dec_rate_cal_mbps"] == pytest.approx(8085.0) and rows["ay_sc"]["power_dec_cal"] is not None
+    other = Frontend60.from_config(dc.replace(capcheck.reference_config(), frontend=dc.replace(
+        capcheck.reference_config().frontend, pa=dc.replace(capcheck.reference_config().frontend.pa, obo_db=12.0))))
+    moved = compare.evaluate_ay(sch[1], other)
+    assert moved["dec_mcs_cal"] is not None and moved["dec_cal_per_verdict"] is None
+    assert moved["dec_mcs_cal_per"] is None and moved["dec_cal_per_lost"] is None
+
+
+def test_the_single_carrier_block_profile_finds_the_phase_noise_inside_the_block(fe):
+    """``sc_block_profile``: with the LO's phase noise on, the error is higher in the middle of a
+    block than next to the guards the phase is read at, and one codeword's run of symbols scatters
+    far above the mean; with it off the block is flat."""
+    s = capcheck.ay_schemes()[1]
+    cfg = capcheck.ay_config(s.cfg, 21)
+    on = capcheck.sc_block_profile(compare.calibrated_link(cfg, fe), 3)
+    off_fe = Frontend60.from_config(capcheck.lo_off(capcheck.reference_config()))
+    off = capcheck.sc_block_profile(compare.calibrated_link(cfg, off_fe), 3)
+    for b in (on, off):
+        assert b["packets"] == 3 and b["data_per_block"] == 448 and b["run_symbols"] == 112   # 672 bits / 6
+        assert len(b["by_eighth_db"]) == 8
+        # eight equal parts: their mean power is the packets' EVM
+        assert 10 * np.log10(np.mean(10 ** (np.array(b["by_eighth_db"]) / 10))) == pytest.approx(b["evm_db"], abs=1e-9)
+        assert b["run_median_db"] <= b["run_p99_db"] <= b["run_max_db"]
+    mid = lambda b: np.mean(b["by_eighth_db"][3:5]) - np.mean([b["by_eighth_db"][0], b["by_eighth_db"][7]])  # noqa: E731
+    assert mid(on) > 1.0 and abs(mid(off)) < 0.5        # measured +2.0 / +0.0 dB at three packets
+    assert on["run_p99_db"] - on["evm_db"] > 4.0 and off["run_p99_db"] - off["evm_db"] < 2.5   # measured 5.4 / 1.9
+    assert on["evm_db"] > off["evm_db"] + 2.0           # measured -23.6 against -27.1
+    with pytest.raises(ValueError, match="single-carrier"):
+        capcheck.sc_block_profile(compare.calibrated_link(capcheck.ay_config(capcheck.ay_schemes()[0].cfg, 18), fe), 1)
+
+
+# ---- the other columns and footings the check covers (example 18) ---------------------------------
+def test_the_raw_column_is_read_as_the_calibrated_one_is_and_asked_from_that_floor(fe):
+    """``table_rows(chain="raw")``: the chains as built, the mean of the table's packets (not the
+    table's own raw column, which is one packet under the worse of it and the analytic sum — that
+    stays beside it as the reading "with the tail")."""
+    sch = [s for s in capcheck.schemes() if s.topology == "upclock_zero_if" and s.cfg.upclock_k in (1, 4)]
+    skipped = []
+    rows = capcheck.table_rows(sch, fe, chain="raw", above=False, skipped=skipped)
+    table = {r["label"]: r for r in compare.build(sch, fe)["rows"]}
+    assert [r["label"] for r in rows] == [s.label for s in sch] and skipped == []
+    for s, r in zip(sch, rows):
+        assert r["source"] == "as_built" and r["floor_db"] == capcheck.raw_floor_db(s.cfg, fe)
+        assert r["cap"] == decoder_cap(r["floor_db"], "11be", BW)["mcs"]
+        assert [c["mcs"] for c in r["checks"]] == [r["cap"]]
+        t = table[r["label"]]
+        assert (r["floor_with_tail_db"], r["cap_with_tail"]) == (t["dec_floor_db"], t["dec_mcs"])
+        assert r["floor_db"] > t["td_cal_evm_db"]                     # calibration bought something
+    assert [(round(r["floor_db"], 2), r["cap"]) for r in rows] == [(-19.88, 6), (-18.92, 5)]     # measured
+    assert capcheck.table_rows(sch[:1], fe, chain="raw")[0]["checks"][1]["mcs"] == 7     # above=True: one MCS up
+    with pytest.raises(ValueError, match="chain must be one of"):
+        capcheck.table_rows(sch, fe, chain="ideal")
+
+
+def test_a_row_without_a_cap_is_named_in_skipped(fe, monkeypatch):
+    s = _row(4)
+    monkeypatch.setattr(capcheck, "raw_floor_db", lambda cfg, fe_: 3.0)       # no MCS decodes over +3 dB
+    skipped = []
+    assert capcheck.table_rows([s], fe, chain="raw", skipped=skipped) == []
+    assert skipped == [{"label": s.label, "floor_db": 3.0}]
+    assert capcheck.table_rows([s], fe, chain="raw") == []                    # and without a list: left out
+
+
+def test_build_on_the_raw_chain_sweeps_the_raw_chain():
+    s = _row(4)
+    rep = capcheck.build(quick=True, labels=[s.label], chain="raw", above=False)
+    (r,) = rep["rows"]
+    assert rep["header"]["chain"] == "raw" and r["source"] == "as_built" and r["cap"] == 5
+    assert [c["mcs"] for c in r["checks"]] == [5] and json.loads(json.dumps(rep)) == rep
+    with pytest.raises(ValueError, match="calibrated"):
+        capcheck.accepted(dict(rep, header=dict(rep["header"], quick=False)))
+
+
+def test_build_channel_quick_sweeps_the_ideal_and_the_calibrated_chain_on_the_rows_channel(monkeypatch):
+    s = _row(4)
+    seen = []
+    real = capcheck.run_curves
+
+    def spy(specs, *a, **kw):
+        seen.extend(specs)
+        return real(specs, *a, **kw)
+    monkeypatch.setattr(capcheck, "run_curves", spy)
+    said = []
+    rep = capcheck.build_channel(quick=True, labels=[s.label], progress=lambda sec, v: said.append(sec))
+    assert said == ["header", "table", "curve", "curve", "rows"] and rep["header"]["channel"] == "preset"
+    assert json.loads(json.dumps(rep)) == rep
+    (r,) = rep["rows"]
+    assert r["channel"]["model"] == s.cfg.channel.model != "flat" and r["cap"] == 6 and r["threshold_db"] == 16.63
+    # the two sweeps: the ideal chain on the channel, and the calibrated chain keeping it
+    ideal, chain = seen
+    assert ideal.cfg == dc.replace(s.cfg, phy=dc.replace(s.cfg.phy, mcs=6)).ideal() and ideal.calibrated_on is None
+    assert chain.calibrated_on == capcheck.reference_config() and chain.keep_channel is True
+    assert chain.cfg.channel == s.cfg.channel and ideal.cfg.channel == s.cfg.channel
+    assert r["floor_db"] >= r["floor_flat_db"] and r["margin_db"] == pytest.approx(-r["floor_db"] - (16.63 + 3.0))
+    assert set(r["ideal"]) >= {"predicted_snr_db", "measured_snr_db", "floor_eq_db"} <= set(r["chain"])
+    assert r["verdict"] in ("holds", "on the line", "does not hold", "no crossing") and "floor_eq_chain_db" in r
+
+
+def test_build_ay_quick_screens_profiles_and_sweeps_the_single_carrier_row():
+    said = []
+    rep = capcheck.build_ay(quick=True, waveforms=["ay_sc"], progress=lambda sec, v: said.append(sec))
+    assert said[:2] == ["header", "screen"] and said[-1] == "rows" and said.count("curve") == 2
+    assert json.loads(json.dumps(rep)) == rep and rep["header"]["chain"] == "calibrated"
+    assert rep["header"]["standard"] == "11ay" and rep["header"]["quick"] is True
+    (r,) = rep["rows"]
+    row = compare.evaluate_ay(capcheck.ay_schemes()[1], Frontend60.from_config(capcheck.reference_config()))
+    assert r["waveform"] == "ay_sc" and r["cap"] == row["dec_mcs_cal"] == 21
+    assert r["checks"][0]["mcs"] == 21 and r["checks"][0]["floor_db"] == row["floor_cal_db"][64] == r["floors_db"]["64"]
+    rates = [c["rate_mbps"] for c in r["checks"]]
+    assert rates == sorted(rates, reverse=True)                              # down the ladder by rate
+    for c in r["checks"]:
+        assert c["screen"]["packets"] == c["screen_lo_off"]["packets"] == 4
+        assert c["screen_lo_off"]["evm_db"] < c["screen"]["evm_db"]
+    bp = r["block_profile"]
+    assert bp["mcs"] == 21 and bp["lo_on"]["packets"] == bp["lo_off"]["packets"] == 2
+    assert bp["lo_on"]["evm_db"] > bp["lo_off"]["evm_db"] + 2.0
+    with pytest.raises(ValueError, match="quick"):
+        capcheck.accepted_ay(rep)
+
+
+def test_build_ay_on_the_raw_chain_asks_about_the_raw_cap():
+    rep = capcheck.build_ay(quick=True, waveforms=["ay_sc"], chain="raw")
+    (r,) = rep["rows"]
+    row = compare.evaluate_ay(capcheck.ay_schemes()[1], Frontend60.from_config(capcheck.reference_config()))
+    assert rep["header"]["chain"] == "raw" and r["cap"] == row["dec_mcs"] == 8 and r["checks"][0]["mcs"] == 8
+    assert r["checks"][0]["floor_db"] == pytest.approx(min(row["floor_raw_db"].values()), abs=3.0)
+    with pytest.raises(ValueError, match="calibrated"):
+        capcheck.accepted_ay(dict(rep, header=dict(rep["header"], quick=False)))
+

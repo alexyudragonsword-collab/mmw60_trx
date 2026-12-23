@@ -325,6 +325,9 @@ def test_sc_against_ofdm_item_by_item_is_computed_from_the_baseline_and_reads_as
     assert read("rate_dec_cap_free") == ("8085", "6565", 23, "ay_sc")
     assert read("rate_conformance_at_limit") == ("5390", "5106", 6, "ay_sc")
     assert read("rate_conformance_margin") == ("4620", "4742", -3, "ay_ofdm")
+    # the decoder cap as the stored PER check reads it: the one rate item where the sign turns
+    assert read("rate_dec_cap_per") == ("5390", "5471", -1, "ay_ofdm")
+    assert (items["rate_dec_cap_per"]["sc"]["mcs"], items["rate_dec_cap_per"]["ofdm"]["mcs"]) == (16, 17)
     assert read("range_common_top") == ("322", "316", 2, "ay_sc")
     assert read("range_slowest_top") == ("742", "676", 10, "ay_sc")
     assert read("range_common_multipath_top")[:2] == ("297", "296")
@@ -451,15 +454,18 @@ def test_the_baseline_decoder_caps_over_the_measured_floor_are_the_accepted_exam
 
 
 def test_the_baseline_marks_the_calibrated_cap_with_example_17s_per_check_on_the_swept_rows_only():
-    """2026-12-22: the column keeps its reading (MCS6 on every 11be row) and carries, beside it, what
-    the PER sweeps of example 17 say of that cap on the same chain — on the nine rows that were
-    swept and on no other."""
+    """2026-12-22: the column keeps its reading (MCS6 on every 11be row, MCS4 on the 11ac rows) and
+    carries, beside it, what the PER sweeps of examples 17 and 18 (part A) say of that cap on the same
+    chain — on the eighteen rows that were swept and on no other (the nineteenth has no cap)."""
     from mmw60 import capcheck, compare, spec
     rows = BASELINE["table"]["report"]["rows"]
     v = spec.value(compare.PER_CHECK_KEY)
     marked = [r for r in rows if r["dec_cal_td_per_verdict"] is not None]
     assert [r["label"] for r in marked] == [r["label"] for r in rows if r["label"] in v["label"]]
-    assert sorted(r["label"] for r in marked) == sorted(s.label for s in capcheck.schemes()) and len(marked) == 9
+    swept = [s.label for std in ("11be", "11ac") for s in capcheck.schemes(std)]
+    assert sorted(r["label"] for r in marked) == sorted(set(swept) - {"be_upclocked 11ac 20M K=1 @60.48 GHz"})
+    assert len(marked) == 18
+    assert [r["label"] for r in rows if r not in marked] == ["be_upclocked 11ac 20M K=1 @60.48 GHz"]
     for r in rows:
         per = compare.per_checked_cap(r["label"], r["td_cal_evm_db"], r["dec_mcs_cal_td_flat"])
         got = (r["dec_mcs_cal_td_per"], r["dec_cal_td_per_margin_db"], r["dec_cal_td_per_margin_ci_db"],
@@ -469,9 +475,13 @@ def test_the_baseline_marks_the_calibrated_cap_with_example_17s_per_check_on_the
     for r in marked:
         i = v["label"].index(r["label"])
         # the floor the sweeps started from is the floor this row reads, and the cap they asked about its cap
-        assert round(r["td_cal_evm_db"], 2) == v["floor_db"][i] and r["dec_mcs_cal_td_flat"] == v["cap"][i] == 6
-        assert r["dec_cap_cal_td_display"] in ("MCS6", "MCS5–6")       # the column itself is not moved by the mark
+        cap = 6 if r["standard"] == "11be" else 4
+        assert round(r["td_cal_evm_db"], 2) == v["floor_db"][i] and r["dec_mcs_cal_td_flat"] == v["cap"][i] == cap
+        # the column itself is not moved by the mark
+        assert r["dec_cap_cal_td_display"] in (("MCS6", "MCS5–6") if cap == 6 else ("MCS4",))
     by = {r["label"]: (r["dec_mcs_cal_td_per"], r["dec_cal_td_per_verdict"]) for r in marked}
+    assert all(x == (4, "holds") for k, x in by.items() if " 11ac " in k) and sum(" 11ac " in k for k in by) == 9
+    by = {k: x for k, x in by.items() if " 11be " in k}
     assert {k: x for k, x in by.items() if x != (6, "holds")} == {
         "be_upclocked 11be 80M K=4 IF extender @60.48 GHz": (5, "does not hold"),
         "be_upclocked 11be 80M K=4 @60.48 GHz": (6, "on the line"),
@@ -479,7 +489,7 @@ def test_the_baseline_marks_the_calibrated_cap_with_example_17s_per_check_on_the
         "be_upclocked 11be 80M K=16 @60.48 GHz": (5, "does not hold"),
         "be_upclocked 11be 80M K=32 @60.48 GHz": (5, "does not hold")}
     text = (EXPECTED / "04_comparison_table.txt").read_text(encoding="utf-8").splitlines()
-    assert any(ln.startswith("  swept: 9 rows; the margin of the rule is not kept on 4: ") for ln in text)
+    assert any(ln.startswith("  swept: 18 rows; the margin of the rule is not kept on 4: ") for ln in text)
 
 
 def test_the_baseline_lo_models_are_the_accepted_example_04_section():
@@ -495,6 +505,26 @@ def test_the_baseline_lo_models_are_the_accepted_example_04_section():
                 f"{r['td_evm_db']:6.1f}  MCS{r['max_mcs']}")
         assert ln == want
     assert [r["k"] for r in lo["rows"] if r["is_preset_model"]] == [1, 8, 32]
+
+
+def test_the_baseline_ay_rows_carry_the_mark_of_example_18s_per_check():
+    """The two 802.11ay rows: the calibrated decoder cap stays the EVM floor's reading; beside it what
+    the stored PER check says of it (data/spec: derived.ay_decoder_cap_per_check)."""
+    from mmw60 import compare, spec
+    rows = {r["waveform"]: r for r in BASELINE["table"]["report"]["ay_rows"]}
+    v = spec.value(compare.AY_PER_CHECK_KEY)
+    for i, wf in enumerate(("ay_ofdm", "ay_sc")):
+        r = rows[wf]
+        assert r["label"] == v["label"][i] and r["dec_mcs_cal"] == v["cap"][i]
+        assert (r["dec_mcs_cal_per"], r["dec_cal_per_verdict"]) == (v["cap_per"][i], v["verdict"][i])
+        assert r["dec_rate_cal_per_mbps"] == v["cap_per_rate_mbps"][i] < r["dec_rate_cal_mbps"]
+        assert r["dec_cal_per_lost"] == [v["lost_no_noise"][i], v["packets_no_noise"]]
+        assert r["dec_cal_per_margin_db"] == v["over_line_db"][i]
+    assert rows["ay_sc"]["dec_cal_per_verdict"] == "error floor" and rows["ay_sc"]["dec_cal_per_margin_ci_db"] is None
+    assert rows["ay_ofdm"]["dec_cal_per_margin_ci_db"] == [-1.15, -0.88]
+    fields = BASELINE["table"]["report"]["fields"]["table.ay+thresholds.ay"]
+    assert {"dec_mcs_cal_per", "dec_rate_cal_per_mbps", "dec_cal_per_verdict", "dec_cal_per_margin_db",
+            "dec_cal_per_margin_ci_db", "dec_cal_per_lost"} <= set(fields)
 
 
 def test_the_baseline_ay_rows_carry_the_decoder_cap_the_array_result_reads_at_one_element():

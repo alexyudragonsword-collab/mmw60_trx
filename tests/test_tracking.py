@@ -1,6 +1,7 @@
 """Milestone-0 findings C1–C3 (cairn/LOG.md 2026-11-11): the cross-symbol CPE combiner, the automatic channel-estimate
 smoothing span, and the PER-threshold refinement and confidence interval."""
 import dataclasses as dc
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -189,6 +190,43 @@ def test_refinement_adds_errors_at_the_bracket_only_and_stays_deterministic():
                     log=lambda s: None)
     assert rs[0]["ci"]["lo_db"] <= rs[0]["snr_at_target"] <= rs[0]["ci"]["hi_db"]
     assert rs[0]["ci"]["hi_db"] - rs[0]["ci"]["lo_db"] < 2.0
+
+
+def test_a_sweep_whose_stopping_point_comes_back_above_the_target_goes_on_along_the_grid():
+    """Found by example 17 (2026-12-22): the coarse pass ends at the first point with no error in
+    ``max_packets``; the refinement then runs that point on and can find it above the target, and
+    the crossing read as never reached although the grid went on.  A made-up PER curve whose random
+    stream does exactly that (11.5 dB: none in 200, then 42 in 3000)."""
+    true_per = {10.0: 0.6, 10.5: 0.2, 11.0: 0.04, 11.5: 0.013, 12.0: 0.012, 12.5: 0.002, 13.0: 0.0, 13.5: 0.0}
+
+    def packet(sim, s, rng):
+        return bool(rng.random() < true_per[s]), -20.0
+    cfg = zero_if_60ghz(k=4)
+    kw = dict(max_packets=200, min_errors=15, seed=6, refine_errors=60, refine_max_packets=3000, packet=packet,
+              sim=object())
+    old = per_sweep(cfg, list(true_per), sweep_on=False, **kw)
+    # the fault: the sweep ends at 11.5 dB, which the refinement put back at 1.4 %, and nothing brackets 1e-2
+    assert (old["snr_db"], old["n_errors"], old["n_packets"]) == ([10.0, 10.5, 11.0, 11.5], [15, 15, 60, 42],
+                                                                  [26, 84, 1738, 3000])
+    assert snr_at_per(old) is None and _bracket(old["per"], 1e-2) == []
+    new = per_sweep(cfg, list(true_per), **kw)                                 # the default
+    # what was swept before is untouched, count for count; the sweep then goes on until a bracket stands
+    n = len(old["snr_db"])
+    assert all(new[k][:n] == old[k] for k in old)
+    assert (new["snr_db"][n:], new["n_errors"][n:], new["n_packets"][n:]) == ([12.0, 12.5, 13.0], [34, 5, 0],
+                                                                              [3000, 3000, 200])
+    assert _bracket(new["per"], 1e-2) == [4, 5] and snr_at_per(new) == pytest.approx(12.03, abs=0.01)
+    assert per_sweep(cfg, list(true_per), **kw) == new                         # deterministic
+    # a sweep whose bracket stood the first time is the same sweep either way
+    fine = dict(kw, seed=0)
+    a, b = per_sweep(cfg, list(true_per), sweep_on=False, **fine), per_sweep(cfg, list(true_per), **fine)
+    assert a == b and snr_at_per(a) is not None
+    # the grid can end before a bracket stands: then it is "never", as before
+    short = per_sweep(cfg, [10.0, 10.5, 11.0, 11.5], **kw)
+    assert short == old and snr_at_per(short) is None
+    # tools/measure_ay_thresholds.py keeps its own answer to the fault (a restart on a new seed, as its table says)
+    tool = (Path(__file__).resolve().parents[1] / "tools" / "measure_ay_thresholds.py").read_text(encoding="utf-8")
+    assert "packet=coding.sweep_packet, sweep_on=False)" in tool
 
 
 def test_external_check_verdict_has_three_states(capsys):

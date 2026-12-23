@@ -188,10 +188,11 @@ def test_the_calibrated_reading_is_the_mean_of_its_packets_and_the_decoder_cap_s
         assert (r["dec_mcs_cal_td"], r["dec_cal_td_next_margin_db"]) == (d["mcs"], d["next_margin_db"])
         assert tuple(r["dec_mcs_cal_td_range"]) == tuple(d["mcs_range"])
         assert r["dec_mcs_cal_td"] >= r["max_mcs_cal_td"]          # never below the conformance cap there
-        # example 17 swept the 11be rows only: no PER mark on a chain it did not run on
-        assert compare.per_checked_cap(lab, r["td_cal_evm_db"], r["dec_mcs_cal_td_flat"]) is None
+        # the PER mark beside it: example 18 part A swept these chains (2026-12-22), and MCS4 holds on each
+        per = compare.per_checked_cap(lab, r["td_cal_evm_db"], r["dec_mcs_cal_td_flat"])
+        assert per is not None and (per["mcs"], per["verdict"]) == (4, "holds") and per["over_line_db"] > 1.0
         assert (r["dec_mcs_cal_td_per"], r["dec_cal_td_per_margin_db"], r["dec_cal_td_per_margin_ci_db"],
-                r["dec_cal_td_per_verdict"]) == (None, None, None, None)
+                r["dec_cal_td_per_verdict"]) == (4, per["over_line_db"], per["over_line_ci_db"], "holds")
         rate = data_rate_bps(cfg.phy.standard, cfg.phy.bandwidth_hz, d["mcs"], cfg.upclocked().t_symbol_eff)
         assert r["dec_rate_cal_td_mbps"] == rate / 1e6 == r["power_dec_cal_td"]["bit_rate_bps"] / 1e6
         # not the lookup's: the two floors differ, so do the margins (measured -2.12 / -1.98 / -2.34 against
@@ -426,4 +427,8 @@ def test_budget_report_cli_writes_markdown_and_json(tmp_path):
     assert "802.11ay rows" in text
     with pytest.raises(ValueError, match="unique"):
         compare.build(compare.scheme_matrix(ks=(8, 8)), time_domain=False)
+    # no front end is guessed from the rows (2026-12-22): the first row's config is topology A's, and a
+    # front end built from it is not the one any table uses
+    with pytest.raises(ValueError, match="needs the front end every row shares"):
+        compare.build(compare.scheme_matrix(ks=(8,)), time_domain=False)
     assert budget_report.parse_base("11be:80e6") == ("11be", 80e6)

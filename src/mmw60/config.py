@@ -553,9 +553,10 @@ class Mmw60Config:
                 iq=dataclasses.replace(self.frontend.iq, enabled=False),
                 lo_leak_dbc=None, rx_dc_dbc=None),
             # topology A: the chip without its own impairments is the shared front end's
-            # chain at 1× (the K = 1 row); the IF filter and the image band go with them
+            # chain at 1× (the K = 1 row); the IF filter and the image band go with them, and so
+            # does the PA bypass, which is a state of the wifitrx chip (that chain has no chip PA)
             ifext=dataclasses.replace(self.ifext, chip="frontend", filter_enabled=False,
-                                      image_rejection_db=None),
+                                      image_rejection_db=None, chip_pa_bypass=False),
             label=(self.label + " ideal").strip())
 
     def with_(self, **top) -> "Mmw60Config":

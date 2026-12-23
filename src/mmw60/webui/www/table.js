@@ -39,9 +39,11 @@ function homeRow(x, ctx) {
   if (!ay) {
     if (r.usable === false) chips.push(`<span class="vd no">✕ ${T("未校准链不能：", "raw chain fails: ")}${esc(bi(r, "reason"))}</span>`);
     else if (r.reason) chips.push(`<span class="vd">${esc(bi(r, "reason"))}</span>`);
-    const best = R.be_best_at_calibrated_cap || {};
-    if (best.fastest === r.label) chips.push(`<span class="vd best">${T("be 行里最快（校准后合规上限）", "fastest be row (calibrated conformance cap)")}</span>`);
-    if (best.fewest_pj_per_bit === r.label) chips.push(`<span class="vd best">${T("be 行里每比特最省（校准后合规上限）", "fewest pJ/bit of the be rows (calibrated conformance cap)")}</span>`);
+    /* the calibrated conformance cap is read twice (the IRR lookup; the chain run after calibration): the chip names the reading(s) that put this row first, each with its MCS */
+    const best = R.be_best_at_calibrated_cap || {}, bestM = R.be_best_at_calibrated_cap_measured || {};
+    const by = k => [best[k] === r.label ? `${T("查表", "lookup")} ${mcs(r.max_mcs_cal)}` : "", bestM[k] === r.label ? `<span data-best-measured="${k}">${T("实跑", "measured")} ${mcs(r.max_mcs_cal_td)}</span>` : ""].filter(Boolean).join(" · ");
+    if (by("fastest")) chips.push(`<span class="vd best">${T("be 行里最快（校准后合规上限", "fastest be row (calibrated conformance cap")}${P_.c}${by("fastest")}${T("）", ")")}</span>`);
+    if (by("fewest_pj_per_bit")) chips.push(`<span class="vd best">${T("be 行里每比特最省（校准后合规上限", "fewest pJ/bit of the be rows (calibrated conformance cap")}${P_.c}${by("fewest_pj_per_bit")}${T("）", ")")}</span>`);
   } else if (nil(r.cap_raw)) chips.push(`<span class="vd no">✕ ${T("未校准链够不到任何一档", "raw chain reaches no MCS")}</span>`);
   /* EVM floor raw -> calibrated, with how the calibrated end was obtained and the time-domain check */
   const a = ay ? r.floor_raw_worst_db : r.floor_db, b = ay ? r.floor_cal_worst_db : r.floor_cal_db, fd = ay ? d.ay_floor_db : d.floor_db;
@@ -52,15 +54,22 @@ function homeRow(x, ctx) {
   else how = svf("cal_irr_db", `${T("链上实测", "measured")}: IRR ${fx(r.cal_irr_db, 1)} dB · ${T("LO 泄漏", "LO leak")} ${fx(r.cal_lo_leak_dbc, 1)} dBc`);
   const td = ay ? `<div class="s">${T("两头都是时域读数", "both ends are time-domain readings")}</div>`
     : `<div class="s">${svf("td_evm_db", `${T("时域核对", "time-domain check")} <span class="n">${fx(r.td_evm_db, d.td_evm_db)} dB</span> ${r.td_ok === true ? st("ok") : r.td_ok === false ? `<span class="dg">✕ Δ ${fx(r.td_delta_db, d.td_delta_db)} dB</span>` : `<span class="mut">n/a</span>`}`)}</div>`;
+  /* the calibrated chain as it was run (time-domain EVM, the mean of the packets the payload lists) */
+  const run = ay || nil(r.td_cal_evm_db) ? "" : `<div class="s" data-cal-run>${svf("td_cal_evm_db", `${T("校准后实跑", "calibrated chain, run")} <span class="n">${fx(r.td_cal_evm_db, d.td_cal_evm_db)} dB</span> <span class="mut">${T("均值", "mean of")} ${plain((r.td_cal_packets_db || []).length)} ${T("包", "packets")}</span>`)}${r.usable_cal_td === false ? ` <span class="dg">✕</span>` : ""}</div>`;
   const floor = `<div class="v">${sv(fs(ay ? "floor_raw_db" : "floor_db"), fx(a, fd), ay ? "table.ay" : "table.analytic")} → ${svf("floor_cal_db", `<b class="${fc === "be_zero_if" ? "lookup" : ""}">${fx(b, fd)}</b>`)} <span class="mut">dB</span></div>
       <div class="trk" aria-hidden="true"><span class="ln" style="left:${Math.min(pa, pb)}%;width:${Math.abs(pa - pb)}%"></span><span class="raw" style="left:${pa}%"></span><span class="cal fg f-${fc}" style="left:${pb}%"></span></div>
-      <div class="s">${how}</div>${td}`;
+      <div class="s">${how}</div>${td}${run}`;
   /* cap, rate, pJ/bit: raw -> calibrated side by side, the chosen column set bold */
   const pair = (va, vb, sa, sb) => (cal ? `<span>${sv(sa, va, m.partRaw)} →</span> ${sv(sb, `<b>${vb}</b>`, m.partCal)}` : `${sv(sa, `<b>${va}</b>`, m.partRaw)} <span>→ ${sv(sb, vb, m.partCal)}</span>`);
   let capS = "";
   if (ay && S.basis === "conf") capS = `${T("不留余量", "no margin")} ${mcs(r.cap_cal_at_limit)}`;
   else if (ay) capS = nil(r.dec_margin_db) ? "" : `${T("留", "margin")} ${plain(r.dec_margin_db)} dB`;
   else if (S.basis === "dec") capS = `${T("离上一档", "to next step")} ${fx(cal ? r.dec_cal_next_margin_db : r.dec_next_margin_db, d.dec_next_margin_db)} dB`;
+  /* be rows: the same cap over the floor the calibrated chain was run at, and beside the decoder's the mark of the PER check */
+  let capM = "";
+  if (!ay && S.basis === "conf" && !nil(r.td_cal_evm_db)) capM = svf("max_mcs_cal_td", `<span data-cap-measured>${T("实跑底板", "measured floor")} <b>${mcs(r.max_mcs_cal_td)}</b></span>`);
+  else if (!ay && S.basis === "dec" && !nil(r.td_cal_evm_db)) capM = svf("dec_mcs_cal_td", `<span data-cap-measured>${T("实跑底板", "measured floor")} <b>${esc(r.dec_cap_cal_td_display || "—")}</b></span>${r.dec_cal_td_per_verdict ? " · " + perMark(r.dec_mcs_cal_td_per, r.dec_cal_td_per_verdict, r.dec_cal_td_per_margin_db, r.dec_cal_td_per_margin_ci_db, d.dec_cal_td_per_margin_db) : ""}`);
+  else if (ay && S.basis === "dec" && cal && r.dec_cal_per_verdict) capM = svf("dec_mcs_cal_per", perMark(r.dec_mcs_cal_per, r.dec_cal_per_verdict, r.dec_cal_per_margin_db, r.dec_cal_per_margin_ci_db, d.dec_cal_per_margin_db, r.dec_cal_per_lost));
   const rd = ay ? 0 : d.rate_mbps;
   let rateS = "";
   if (nil(m.rate)) rateS = T("够不到任何一档", "reaches no MCS");
@@ -82,7 +91,7 @@ function homeRow(x, ctx) {
     <div class="nm" role="cell"><div class="l1">${nm.l1}</div><div class="l2">${nm.l2}</div>${chips.length ? `<div class="l3">${chips.join("")}</div>` : ""}</div>
     <div class="ft" role="cell" title="${esc(T(...FOOT[fc]))}">${fg(fc)}<span class="t">${T(...FOOT[fc])}</span></div>
     <div class="cell x1" role="cell"><span class="lab">${T("EVM 底板 未校准 → 校准后", "EVM floor raw → calibrated")}</span>${floor}</div>
-    <div class="cell capc x2" role="cell"><span class="lab">${S.basis === "conf" ? T("合规上限 未校准 → 校准后", "Conformance cap raw → calibrated") : T("解码器上限 未校准 → 校准后", "Decoder cap raw → calibrated")}</span><div class="v">${pair(m.capRaw, m.capCal, m.sRaw, m.sCal)}${r.dec_cap_may_be_lower === true && S.basis === "dec" ? ` <span class="dg" data-lower-sign title="${T("整表里这一行的解码器上限可能低一档", "a full run may read this row’s decoder cap one MCS lower")}">※</span>` : ""}</div><div class="s">${capS}</div></div>
+    <div class="cell capc x2" role="cell"><span class="lab">${S.basis === "conf" ? T("合规上限 未校准 → 校准后", "Conformance cap raw → calibrated") : T("解码器上限 未校准 → 校准后", "Decoder cap raw → calibrated")}</span><div class="v">${pair(m.capRaw, m.capCal, m.sRaw, m.sCal)}${r.dec_cap_may_be_lower === true && S.basis === "dec" ? ` <span class="dg" data-lower-sign title="${T("整表里这一行的解码器上限可能低一档", "a full run may read this row’s decoder cap one MCS lower")}">※</span>` : ""}</div><div class="s">${capS}</div>${capM ? `<div class="s">${capM}</div>` : ""}</div>
     <div class="cell ${cls("rate")}" role="cell">${cells.rate}</div>
     <div class="cell ${cls("pj")}" role="cell">${cells.pj}</div>
     <div class="cell ${cls("range")}" role="cell">${cells.range}</div>

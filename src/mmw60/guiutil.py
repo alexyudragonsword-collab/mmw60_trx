@@ -525,13 +525,16 @@ BE_FIELDS = {
     "table.td+thresholds.be": ["dec_mcs_cal_td", "dec_mcs_cal_td_range", "dec_cal_td_next_margin_db",
                                "dec_rate_cal_td_mbps", "power_dec_cal_td", "dec_cap_cal_td_display",
                                "dec_mcs_cal_td_flat",
-                               # that cap checked by PER where example 17 swept this very chain
+                               # that cap checked by PER where example 17 or 18 swept this very chain
                                # (compare.per_checked_cap; stored, data/spec): a mark, not a reading
                                "dec_mcs_cal_td_per", "dec_cal_td_per_margin_db", "dec_cal_td_per_margin_ci_db",
                                "dec_cal_td_per_verdict"],
     # the 802.11ay rows: every field is ``table.ay``'s; these also lean on the stored ay thresholds
     "table.ay+thresholds.ay": ["dec_mcs", "dec_mcs_cal", "dec_rate_mbps", "dec_rate_cal_mbps", "power_dec",
-                               "power_dec_cal", "dec_margin_db"],
+                               "power_dec_cal", "dec_margin_db",
+                               # the stored PER check's mark beside the calibrated decoder cap (example 18 B)
+                               "dec_mcs_cal_per", "dec_rate_cal_per_mbps", "dec_cal_per_verdict",
+                               "dec_cal_per_margin_db", "dec_cal_per_margin_ci_db", "dec_cal_per_lost"],
 }
 #: every row field the time-domain part's report owns (``assemble_table`` takes them from it)
 TD_ROW_FIELDS = BE_FIELDS["table.td"] + BE_FIELDS["table.td+thresholds.be"]
@@ -546,7 +549,7 @@ DISPLAY = {"floor_db": 1, "floor_cal_db": 1, "td_evm_db": 1, "td_delta_db": 1, "
            "eirp_margin_db": 0, "ay_floor_db": 2, "cfo_subcarriers": 2, "terms_share_pct": 1, "pj_ratio": 2,
            "ipn_dbc": 1, "pn_ici_db": 1, "td_cal_evm_db": 2, "td_cal_packets_db": 2,
            "dec_rate_cal_td_mbps": 0, "dec_cal_td_next_margin_db": 2, "dec_floor_cal_td_db": 2,
-           "dec_cal_td_per_margin_db": 2}
+           "dec_cal_td_per_margin_db": 2, "dec_cal_per_margin_db": 2, "dec_rate_cal_per_mbps": 0}
 
 
 def terms_share(terms_db: dict) -> dict:
@@ -1131,6 +1134,12 @@ def sc_vs_ofdm_items(table: dict | None, array: dict | None, ay: dict | None) ->
             f"rate: TX EVM conformance cap with a {margin:g} dB margin (the comparison table)",
             val(tab["ay_sc"]["rate_cal_mbps"], mcs=tab["ay_sc"]["cap_cal"]),
             val(tab["ay_ofdm"]["rate_cal_mbps"], mcs=tab["ay_ofdm"]["cap_cal"]), "Mb/s", margin_db=margin)
+        # the decoder cap of the table's two rows as the stored PER check reads it (example 18 part B):
+        # there only while both rows are still the chains that were swept
+        add("rate_dec_cap_per", "rate", "table.ay", "速率：解码器上限按 PER 复核（单天线，预设回退）",
+            "rate: decoder cap as the PER check reads it (one antenna, preset back-off)",
+            val(tab["ay_sc"].get("dec_rate_cal_per_mbps"), mcs=tab["ay_sc"].get("dec_mcs_cal_per")),
+            val(tab["ay_ofdm"].get("dec_rate_cal_per_mbps"), mcs=tab["ay_ofdm"].get("dec_mcs_cal_per")), "Mb/s")
     # ---- range
     if n_top is not None:
         one = {"ay_sc": 1, "ay_ofdm": 1}                      # ``range_mcs1_m``: the slowest data MCS of each

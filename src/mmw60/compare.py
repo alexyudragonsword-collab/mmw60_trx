@@ -198,7 +198,17 @@ def evaluate_ay(s: Scheme, fe: Frontend60, coeffs: PowerCoefficients | None = No
            "dec_mcs": None if d_raw is None else d_raw.mcs, "dec_mcs_cal": None if d_cal is None else d_cal.mcs,
            "dec_rate_mbps": None if d_raw is None else d_raw.rate_bps(cfg.ay.gi) / 1e6,
            "dec_rate_cal_mbps": None if d_cal is None else d_cal.rate_bps(cfg.ay.gi) / 1e6,
-           "power_dec": None, "power_dec_cal": None}
+           "power_dec": None, "power_dec_cal": None,
+           # the calibrated decoder cap as the stored PER check reads it (example 18 part B), beside the
+           # column, as on the be rows: None wherever this is not the chain that was checked
+           "dec_mcs_cal_per": None, "dec_rate_cal_per_mbps": None, "dec_cal_per_verdict": None,
+           "dec_cal_per_margin_db": None, "dec_cal_per_margin_ci_db": None, "dec_cal_per_lost": None}
+    per = ay_per_checked_cap(s.label, out["dec_mcs_cal"], None if d_cal is None else cald[d_cal.tone_order], dec_margin)
+    if per is not None:
+        out.update(dec_mcs_cal_per=per["mcs"], dec_rate_cal_per_mbps=per["rate_mbps"],
+                   dec_cal_per_verdict=per["verdict"], dec_cal_per_margin_db=per["over_line_db"],
+                   dec_cal_per_margin_ci_db=None if per["over_line_ci_db"] is None else list(per["over_line_ci_db"]),
+                   dec_cal_per_lost=[per["lost"], per["packets"]])
     if fe.eirp is not None and fe.pa_enabled:
         out["eirp"] = fe.eirp.check(fe.target_pout_dbm(), fe.antenna_gain_dbi)
     for key, c in (("power_raw", c_raw), ("power_cal", c_cal), ("power_dec", d_raw), ("power_dec_cal", d_cal)):
@@ -312,7 +322,7 @@ class Row:
     dec_cal_td_next_margin_db: float | None = None
     dec_rate_cal_td_mbps: float | None = None
     power_dec_cal_td: dict | None = None
-    #: that cap checked by PER (2026-12-22): where example 17 ran its sweeps on this very chain
+    #: that cap checked by PER (2026-12-22): where example 17 (11be) or 18 part A (11ac) swept this very chain
     #: (``per_checked_cap``), the cap its equivalent floor gives by the same rule, how far that floor
     #: clears the line of ``dec_mcs_cal_td_flat`` with the interval, and the verdict (holds / on the
     #: line / does not hold).  A mark beside the column: the cap, the rate and the pJ/bit above stay
@@ -377,19 +387,20 @@ def evm_budget_reconciliation(cfg: Mmw60Config, fe: Frontend60, a: dict, pa_evm_
             "ipn_dbc_10k_100m": pn["ipn_dbc"], "delta_vs_floor_db": rep["predicted_evm_db"] - a["floor_db"]}
 
 
-#: example 17's PER check of the calibrated chains' decoder cap, as accepted (``capcheck.accepted``)
+#: the PER check of the calibrated chains' decoder cap, as accepted (``capcheck.accepted``): example 17's
+#: 11be rows, then example 18 part A's 11ac rows
 PER_CHECK_KEY = "derived.decoder_cap_per_check"
-#: the entry keeps each floor as example 17 prints it, two decimals: a row reading within this of
+#: the entry keeps each floor as the examples print it, two decimals: a row reading within this of
 #: it is the chain the check ran on
 PER_CHECK_FLOOR_TOL_DB = 0.01
 
 
 def per_checked_cap(label: str, td_cal_evm_db: float | None, cap_flat: int | None,
                     dec_margin_db: float | None = None) -> dict | None:
-    """What example 17's PER sweeps say of a row's decoder cap over its calibrated chain
+    """What the PER sweeps of examples 17 and 18 (part A) say of a row's decoder cap over its calibrated chain
     (data/spec: derived.decoder_cap_per_check), or None where they do not speak for this chain.
 
-    The check is 85 minutes of sweeps on nine chains and is stored, not rerun; it applies to a row
+    The check is hours of sweeps on eighteen chains and is stored, not rerun; it applies to a row
     only while that row is still what was swept: the same label, the measured floor it started
     from (within ``PER_CHECK_FLOOR_TOL_DB``), the cap it asked about and the rule's margin.  A
     changed front end, back-off or margin moves one of them and the mark goes, rather than a PER
@@ -408,6 +419,41 @@ def per_checked_cap(label: str, td_cal_evm_db: float | None, cap_flat: int | Non
     return {"mcs": int(v["cap_per"][i]), "over_line_db": float(v["over_line_db"][i]),
             "over_line_ci_db": (v["over_line_low_db"][i], v["over_line_high_db"][i]),
             "floor_eq_db": float(v["floor_eq_db"][i]), "verdict": v["verdict"][i]}
+
+
+#: the two 802.11ay rows' decoder caps checked by PER (example 18 part B; ``capcheck.accepted_ay``)
+AY_PER_CHECK_KEY = "derived.ay_decoder_cap_per_check"
+
+
+def ay_per_checked_cap(label: str, cap: int | None, floor_db: float | None,
+                       dec_margin_db: float | None = None) -> dict | None:
+    """What example 18's PER check says of an 802.11ay row's decoder cap over its calibrated chain
+    (data/spec: derived.ay_decoder_cap_per_check), or None where it does not speak for this chain:
+    the same conditions as ``per_checked_cap`` — the label, the cap asked about, the floor it was
+    read from (at the cap's constellation, within ``PER_CHECK_FLOOR_TOL_DB``) and the rule's margin.
+
+    ``verdict`` is the table's cap's: "error floor" where its packets are lost with no noise at
+    all (``lost`` of ``packets``; no crossing to read, ``over_line_db`` None), else the be rows'
+    words.  ``mcs`` is the fastest MCS the PER carries, read at that MCS (``mcs_over_line_db``)."""
+    if cap is None or floor_db is None:
+        return None
+    v = spec.value(AY_PER_CHECK_KEY)
+    if label not in v["label"]:
+        return None
+    i = v["label"].index(label)
+    margin = spec.value("assumed.decoder_cap_margin_db") if dec_margin_db is None else dec_margin_db
+    if (abs(float(floor_db) - v["floor_db"][i]) > PER_CHECK_FLOOR_TOL_DB + 1e-9 or int(cap) != v["cap"][i]
+            or float(margin) != v["margin_db"]):
+        return None
+    return {"mcs": v["cap_per"][i], "rate_mbps": v["cap_per_rate_mbps"][i], "verdict": v["verdict"][i],
+            "over_line_db": v["over_line_db"][i],
+            "over_line_ci_db": (None if v["over_line_low_db"][i] is None
+                                else (v["over_line_low_db"][i], v["over_line_high_db"][i])),
+            "lost": int(v["lost_no_noise"][i]), "packets": int(v["packets_no_noise"]),
+            "mcs_over_line_db": v["cap_per_over_line_db"][i],
+            "mcs_over_line_ci_db": (None if v["cap_per_over_line_low_db"][i] is None
+                                    else (v["cap_per_over_line_low_db"][i], v["cap_per_over_line_high_db"][i])),
+            "mcs_verdict": v["cap_per_verdict"][i]}
 
 
 def evaluate_scheme(s: Scheme, fe: Frontend60, coeffs: PowerCoefficients | None = None,
@@ -550,24 +596,45 @@ def calibrated_run(cfg: Mmw60Config, fe: Frontend60):
                       standard=cfg.phy.standard, obo_db=fe.obo_db if fe.pa_enabled else None, with_dpd=False)
 
 
-def calibrated_link(cfg: Mmw60Config, fe: Frontend60):
+def ay_calibration_config() -> Mmw60Config:
+    """The config the table calibrates the 802.11ay chain on: its first built ay row's (``build``:
+    one chain, one calibration, both ay rows)."""
+    return next(s.cfg for s in default_matrix() if s.status == "built" and s.waveform in AY_WAVEFORMS)
+
+
+def calibrated_link(cfg: Mmw60Config, fe: Frontend60, flat: bool = True):
     """The row's link on its calibrated chains, flat channel — the link ``calibrated_td`` reads its
     floor on, for whoever wants more than the EVM from it (the packet error rate:
     ``capcheck``).  Zero-IF rows: fresh chains through ``calibrated_run``; topology A: the chip's
-    chains, calibrated as they are built.  None where the row has no calibrated chain (the
-    behavioural front end, or a sequence that did not leave chains)."""
+    chains, calibrated as they are built; the 802.11ay rows: the chains of the table's one ay
+    calibration (``ay_calibration_config``).  None where the row has no calibrated chain (the
+    behavioural front end, or a sequence that did not leave chains).  ``flat=False`` keeps the
+    row's own channel (the calibration is the same: it never sees the channel)."""
     import copy
 
     from .sim.link import LinkSim
-    flat = dc.replace(cfg, channel=ChannelConfig(model="flat"))
+    c = dc.replace(cfg, channel=ChannelConfig(model="flat")) if flat else cfg
+    if cfg.waveform in AY_WAVEFORMS:
+        from .calcheck import run_cal_ay
+        run = run_cal_ay(fe, ay_calibration_config())
+        return None if run.chains is None else LinkSim(c, frontend=fe, chains=copy.deepcopy(run.chains[:2]))
     if cfg.topology == "if_extender":
-        return LinkSim(flat, frontend=fe)
+        return LinkSim(c, frontend=fe)
     if cfg.frontend.model != "zero_if_chain":
         return None
     run = calibrated_run(cfg, fe)
     if run.chains is None:
         return None
-    return LinkSim(flat, frontend=fe, chains=copy.deepcopy(run.chains[:2]))
+    return LinkSim(c, frontend=fe, chains=copy.deepcopy(run.chains[:2]))
+
+
+def raw_link(cfg: Mmw60Config, fe: Frontend60, flat: bool = True):
+    """The row's link on its chains as they are built, under the shared front end: the link the
+    table's uncalibrated column reads (``evaluate_scheme``'s time-domain check, ``evaluate_ay``'s raw
+    floor).  Topology A's chip is calibrated as it is built, so this is ``calibrated_link``'s link
+    there."""
+    from .sim.link import LinkSim
+    return LinkSim(dc.replace(cfg, channel=ChannelConfig(model="flat")) if flat else cfg, frontend=fe)
 
 
 def calibrated_td(row: Row, cfg: Mmw60Config, fe: Frontend60, coeffs, phy, plan_ok,
@@ -643,7 +710,14 @@ def build(schemes: list[Scheme], fe: Frontend60 | None = None, coeffs: PowerCoef
     if len(set(labels)) != len(labels):
         raise ValueError(f"scheme labels must be unique (they key the report): {labels}")
     if fe is None:
-        fe = Frontend60.from_config(built[0].cfg)
+        # no default (2026-12-22): one used to be built from the first row's config, and the first
+        # row of the default matrix is topology A's, whose config has the 60 GHz stage's IQ, TX
+        # leakage, RX DC and converters off — the zero-IF rows then ran on a front end no table uses
+        # (K = 4: calibrated floor -20.354 dB for -20.342).  Iron rule 2: the front end is one
+        # instance, and it is the caller's
+        raise ValueError("compare.build needs the front end every row shares: pass "
+                         "Frontend60.from_config(<the reference config>) (example 04 and the interface use "
+                         "zero_if_60ghz(k=8)); none is guessed from the rows")
     coeffs = coeffs or PowerCoefficients.from_spec()
     pa_evm = pa_isolated_evm_db(fe.pa_model, fe.obo_db, fe.obo_reference) if fe.pa_enabled else None
     rows = []

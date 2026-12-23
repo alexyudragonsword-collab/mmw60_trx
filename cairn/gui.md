@@ -247,6 +247,19 @@ authoring_mode: ai_generated
 
 Firefox 与 WebKit 上同一套 17 条测试在 CI 里通过（PR #88，`d561c11`；本容器只有 Chromium）。
 
+**2026-12-22 校准后的链“实跑”读法与 PER 旁标上页面**（原 ROADMAP F “最快 / 最省标的还是查表读法”一条；这一轮我自己画的，没有子代理）：
+
+- 查表读法的各列不动，实跑读法并排在旁边，不替换：EVM 底板格多一行“校准后实跑”（`td_cal_evm_db`，后面是它平均了几包——`td_cal_packets_db` 的长度，页面数的是数组不是算数）；
+  上限格多一行“实跑底板”，合规口径读 `max_mcs_cal_td`、解码器口径读 `dec_cap_cal_td_display`；解码器口径下后面跟 PER 旁标（`[data-per-verdict]`：档位、结论、离线多少与区间，四个字段都是载荷的）。
+- 结论的字是页面的（`core.js::PER_VERDICT`：holds / on the line / does not hold / no crossing / error floor 各配中英文），载荷给的结论不在这张表里就原样显示——载荷多出一种结论时页面不会把它画成别的。
+- “be 行里最快 / 每比特最省”的方块写明它按哪种读法成立、各是哪一档（`[data-best-measured]`）：随包基线上两种读法标同一行（11be 80 MHz × 32，查表 MCS2、实跑 MCS3），方块里两个都写。
+- 行细节：四个统计块各多一行实跑读数（底板与 IRR、两个上限与速率、离上一档、两处的 pJ/bit），解码器上限块下是 PER 旁标，没扫过的链写“这条链没有扫过”；功耗分块的工作点从四个变六个（多“合规 / 解码器上限 · 校准后实跑”）。
+- 过期：新画的每一处都包在字段自己的组里（`table.td` 或 `table.td+thresholds.be`）。测试改回退后数了一遍：19 行的实跑行、19 行的实跑上限、9 个旁标全部带过期标。
+- 测试 `test_the_calibrated_chain_as_run_and_the_per_mark_are_drawn_beside_the_lookup_columns`（浏览器测试 15 条里的一条；文本规则仍是 4 条）。六种变异都红（实跑上限换成查表的、旁标档位换成实跑上限、实跑行不带过期标、方块读查表的赢家、行细节换成查表的解码器上限、功耗工作点去掉一个），还原后绿；每次变异都先确认注入成功。
+- 做的时候撞到的：`pages.js` 里已经有一个 `signed`，`core.js` 再声明一个，整页脚本报重复声明、表画不出来——页面的文本规则查不出这种错，只有浏览器测试查得出（它确实第一条就红了）。现在只留 `core.js` 的一份。
+- 没做：ay 两行与 11ac 十行没有 PER 旁标的字段（载荷没有；示例 18 的结论落定之后再定要不要进表，见 ROADMAP A3）；本容器只有 Chromium，Firefox / WebKit 等 CI。
+- **同日补上（示例 18 跑完）**：11ac 九行的旁标随条目来（be 行的同一组字段，页面不用改，带旁标的 be 行从 9 变 18，K = 1 @60 GHz 那一行没有上限、仍写“这条链没有扫过”）；ay 两行是另一组字段（`dec_mcs_cal_per`、`dec_cal_per_verdict`、`dec_cal_per_margin_db` / `_ci_db`、`dec_cal_per_lost`、`dec_rate_cal_per_mbps`，part `table.ay+thresholds.ay`）：解码器口径、校准后一栏的上限格后面跟旁标，无噪声就丢包的那一行多画“丢了几包 / 发了几包”（`[data-per-lost]`），行详情另有按 PER 那一档的速率（`[data-per-rate]`）；“SC 对 OFDM”多一项 `rate_dec_cap_per`（16 项）。ay 的旁标五种变异都红（ay 行不画、档位换成表的上限、丢包数不画、行详情写没扫过、丢与发对调），还原绿。预设信道上的结果没有进页面（ROADMAP A3）。
+
 **没有验证的**：真机与 Android WebView 上的安全区；`ay_terms: null` 那条分支与自检失败的显示只用假数据看过；复制按钮在非安全来源的 WebView 里可能没有 `navigator.clipboard`，那时它不做事也不报错。
 载荷里还薄的（没动）：任务进度的文字、`freshness.basis`、自检的环境键名与失败明细、存着的门限的耗时注只有英文；`results[]` 条目没有 `out_of_step_zh`；`row` 载荷不带 `as_written`（页面回落到 `parts` 的）；pllsim 剖面的四个模型共用一个名字，只靠块头的底噪区分；自检不记进 `seconds_here`。
 
@@ -256,6 +269,9 @@ Firefox 与 WebKit 上同一套 17 条测试在 CI 里通过（PR #88，`d561c11
 - **依赖表不能靠读代码**：见 §2b，解析列读信道那一处当时写反了。
 - **框图的事实漏了拓扑 A 的升频**（用户指出）：第一遍“时钟 × K”只画在拓扑 B 上。现在 `upclock_scope` 明说两条拓扑各走到哪。
 - 页面上的数与数据逐个核对只证明“数在数据里”，不证明“放对了格”；位置要靠抽看。
+
+### 坑：两个脚本文件各声明一个同名 `const`，整页不画（contains: 页面空白、SyntaxError、同名声明、脚本顺序；2026-12-22）
+页面的脚本是几个普通 `<script>`，共用一个全局作用域。`core.js` 新加了 `signed`，`pages.js` 里早有一个同名的：后装入的那个文件整段不执行（`Identifier 'signed' has already been declared`），里面的函数一个都没有，表格页一片空白。浏览器测试表现为等表格超时，不指向原因；控制台只有那一行。往 `core.js` 加帮手之前先在 `www/` 里搜一遍名字。浏览器测试的 `_open` 收集页面错误，超时的时候先看它。
 
 ## 7. 手机外壳：`android/`（2026-11-20 第二轮）
 

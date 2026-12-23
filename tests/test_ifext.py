@@ -515,3 +515,16 @@ def test_comparison_table_has_the_topology_a_row_with_its_own_terms_and_blocks()
     assert "chip_pa" not in b["power"]["blocks"]
     assert blocks["pa"]["watts"] == pytest.approx(b["power"]["blocks"]["pa"]["watts"])      # the same 60 GHz PA
     assert blocks["lo"]["watts"] > b["power"]["blocks"]["lo"]["watts"]                      # two synthesizers per end
+
+
+def test_the_ideal_link_of_a_pa_bypass_row_is_the_ideal_link_of_the_row():
+    """``Mmw60Config.ideal`` on a row with the chip's PA bypassed: the ideal chip is the shared
+    front end's chain, which has no chip PA to bypass (2026-12-22: it raised, and example 18's
+    sweep of the ideal chain on the preset channel stopped at this row)."""
+    a = if_extender_60ghz(mcs=6, bandwidth_hz=320e6)
+    b = dc.replace(a, ifext=dc.replace(a.ifext, chip_pa_bypass=True))
+    ideal = b.ideal()
+    assert ideal.ifext.chip == "frontend" and ideal.ifext.chip_pa_bypass is False
+    assert dc.replace(ideal, label="") == dc.replace(a.ideal(), label="")
+    assert b.ifext.chip_pa_bypass is True                     # the row itself is untouched
+

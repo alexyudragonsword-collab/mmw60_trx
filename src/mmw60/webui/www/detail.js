@@ -9,7 +9,10 @@ function powerPoints(r) {
     { name: T("解码器上限 · 未校准", "Decoder cap · raw"), cap: mcs(r.dec_mcs), p: r.power_dec, f: "power_dec" }, { name: T("解码器上限 · 校准后", "Decoder cap · calibrated"), cap: mcs(r.dec_mcs_cal), p: r.power_dec_cal, f: "power_dec_cal" }];
   return [{ name: T("合规上限 · 未校准", "Conformance cap · raw"), cap: mcs(r.max_mcs), p: r.power, f: "power" }, { name: T("合规上限 · 校准后", "Conformance cap · calibrated"), cap: mcs(r.max_mcs_cal), p: r.power_cal, f: "power_cal" },
     { name: T("解码器上限 · 未校准", "Decoder cap · raw"), cap: r.dec_cap_display || "—", p: r.power_dec, f: "power_dec" },
-    { name: T("解码器上限 · 校准后", "Decoder cap · calibrated"), cap: r.dec_cap_cal_display || "—", p: r.power_dec_cal, f: "power_dec_cal" }];
+    { name: T("解码器上限 · 校准后", "Decoder cap · calibrated"), cap: r.dec_cap_cal_display || "—", p: r.power_dec_cal, f: "power_dec_cal" },
+    /* the calibrated chain as it was run: the two caps over its measured floor */
+    { name: T("合规上限 · 校准后实跑", "Conformance cap · calibrated chain, run"), cap: mcs(r.max_mcs_cal_td), p: r.power_cal_td, f: "power_cal_td" },
+    { name: T("解码器上限 · 校准后实跑", "Decoder cap · calibrated chain, run"), cap: r.dec_cap_cal_td_display || "—", p: r.power_dec_cal_td, f: "power_dec_cal_td" }];
 }
 const BUDGET_KEY = { pa: "pa_nonlinearity", converters: "quantization" };
 /* a step's two verdicts, side by side */
@@ -71,13 +74,18 @@ function renderRow() {
     const b = r.evm_budget || { components_db: {} };
     stats = `<div class="stats">
       <div><span class="eyebrow">${T("EVM 底板", "EVM floor")}</span><div class="big"><span class="from">${svf("floor_db", fx(r.floor_db, d.floor_db))} →</span> ${svf("floor_cal_db", fx(r.floor_cal_db, d.floor_db))} <small>dB</small></div>
-        <div class="sm mut">${T("解析和", "analytic sum")} · ${svf("td_evm_db", `${T("时域", "time-domain")} ${fx(r.td_evm_db, d.td_evm_db)} dB，${T("差", "Δ")} ${fx(r.td_delta_db, d.td_delta_db)} dB`)} ${yes(r.td_ok, "ok")}</div></div>
+        <div class="sm mut">${T("解析和", "analytic sum")} · ${svf("td_evm_db", `${T("时域", "time-domain")} ${fx(r.td_evm_db, d.td_evm_db)} dB，${T("差", "Δ")} ${fx(r.td_delta_db, d.td_delta_db)} dB`)} ${yes(r.td_ok, "ok")}</div>
+        ${nil(r.td_cal_evm_db) ? "" : `<div class="sm mut" data-cal-run>${svf("td_cal_evm_db", `${T("校准后实跑", "calibrated chain, run")} <b class="n">${fx(r.td_cal_evm_db, d.td_cal_evm_db)} dB</b> · ${T("均值", "mean of")} ${plain((r.td_cal_packets_db || []).length)} ${T("包", "packets")}${nil(r.td_cal_irr_db) ? "" : ` · IRR ${fx(r.td_cal_irr_db, d.irr_cal_db)} dB`}`)}</div>`}</div>
       <div><span class="eyebrow">${T("合规上限", "Conformance cap")}</span><div class="big"><span class="from">${svf("max_mcs", mcs(r.max_mcs))} →</span> ${svf("max_mcs_cal", mcs(r.max_mcs_cal))}</div>
-        <div class="sm mut">${fx(r.rate_mbps, d.rate_mbps)} → ${fx(r.rate_cal_mbps, d.rate_mbps)} Mb/s · ${esc(bi(r, "verdict"))}${r.reason ? P_.c + esc(bi(r, "reason")) : ""}</div></div>
+        <div class="sm mut">${fx(r.rate_mbps, d.rate_mbps)} → ${fx(r.rate_cal_mbps, d.rate_mbps)} Mb/s · ${esc(bi(r, "verdict"))}${r.reason ? P_.c + esc(bi(r, "reason")) : ""}</div>
+        ${nil(r.td_cal_evm_db) ? "" : `<div class="sm mut">${svf("max_mcs_cal_td", `${T("实跑底板", "measured floor")} <b data-cap-measured="conf">${mcs(r.max_mcs_cal_td)}</b> · ${fx(r.rate_cal_td_mbps, d.rate_mbps)} Mb/s`)}</div>`}</div>
       <div><span class="eyebrow">${T("解码器上限", "Decoder cap")}</span><div class="big"><span class="from">${svf("dec_mcs", esc(r.dec_cap_display || "—"))} →</span> ${svf("dec_mcs_cal", esc(r.dec_cap_cal_display || "—"))}</div>
-        <div class="sm mut">${fx(r.dec_rate_mbps, d.rate_mbps)} → ${fx(r.dec_rate_cal_mbps, d.rate_mbps)} Mb/s · ${T("离上一档", "to next step")} ${fx(r.dec_next_margin_db, d.dec_next_margin_db)} / ${fx(r.dec_cal_next_margin_db, d.dec_next_margin_db)} dB</div></div>
+        <div class="sm mut">${fx(r.dec_rate_mbps, d.rate_mbps)} → ${fx(r.dec_rate_cal_mbps, d.rate_mbps)} Mb/s · ${T("离上一档", "to next step")} ${fx(r.dec_next_margin_db, d.dec_next_margin_db)} / ${fx(r.dec_cal_next_margin_db, d.dec_next_margin_db)} dB</div>
+        ${nil(r.td_cal_evm_db) ? "" : `<div class="sm mut">${svf("dec_mcs_cal_td", `${T("实跑底板", "measured floor")} <b data-cap-measured="dec">${esc(r.dec_cap_cal_td_display || "—")}</b> · ${fx(r.dec_rate_cal_td_mbps, d.dec_rate_cal_td_mbps)} Mb/s · ${T("离上一档", "to next step")} ${fx(r.dec_cal_td_next_margin_db, d.dec_cal_td_next_margin_db)} dB`)}</div>`}
+        ${r.dec_cal_td_per_verdict ? `<div class="sm">${svf("dec_mcs_cal_td_per", perMark(r.dec_mcs_cal_td_per, r.dec_cal_td_per_verdict, r.dec_cal_td_per_margin_db, r.dec_cal_td_per_margin_ci_db, d.dec_cal_td_per_margin_db))}</div>` : nil(r.td_cal_evm_db) ? "" : `<div class="sm mut" data-per-verdict="">${T("PER 复核：这条链没有扫过", "by PER: this chain was not swept")}</div>`}</div>
       <div><span class="eyebrow">pJ/bit · ${T("合规上限处", "at the conformance cap")}</span><div class="big"><span class="from">${svf("power", pj(r.power))} →</span> ${svf("power_cal", pj(r.power_cal))}</div>
-        <div class="sm mut">${W.footing.decoder_counted_in_pj ? T("计解码器", "decoder counted") : T("不计解码器", "decoder not counted")} · ${T("解码器上限处", "at the decoder cap")} ${svf("power_dec", pj(r.power_dec))} → ${svf("power_dec_cal", `<span data-pj-dec-cal>${pj(r.power_dec_cal)}</span>`)}</div></div></div>`;
+        <div class="sm mut">${W.footing.decoder_counted_in_pj ? T("计解码器", "decoder counted") : T("不计解码器", "decoder not counted")} · ${T("解码器上限处", "at the decoder cap")} ${svf("power_dec", pj(r.power_dec))} → ${svf("power_dec_cal", `<span data-pj-dec-cal>${pj(r.power_dec_cal)}</span>`)}</div>
+        ${nil(r.td_cal_evm_db) ? "" : `<div class="sm mut">${T("实跑底板", "measured floor")}${P_.c}${svf("power_cal_td", pj(r.power_cal_td))} · ${T("解码器上限处", "at the decoder cap")} ${svf("power_dec_cal_td", `<span data-pj-dec-cal-td>${pj(r.power_dec_cal_td)}</span>`)}</div>`}</div></div>`;
     const sh = r.terms_share || {}, bk = t => b.components_db[BUDGET_KEY[t] || t];
     const terms = Object.entries(r.terms_db).map(t => Object.assign([...t], { __attr: `data-term="${esc(t[0])}"` }));
     /* a term's share of the floor's power: the fraction the report gives, as a percentage and a bar */
@@ -146,7 +154,8 @@ function renderRow() {
       <div><span class="eyebrow">${T("合规上限", "Conformance cap")}</span><div class="big"><span class="from">${mcs(r.cap_raw)} →</span> ${svf("cap_cal", mcs(r.cap_cal))}</div>
         <div class="sm mut">${fx(r.rate_cal_mbps, 0)} Mb/s · ${T("留", "margin")} ${plain(r.cap_margin_db)} dB · ${T("不留余量", "no margin")} ${mcs(r.cap_cal_at_limit)} ${fx(r.rate_cal_at_limit_mbps, 0)} Mb/s</div></div>
       <div><span class="eyebrow">${T("解码器上限", "Decoder cap")}</span><div class="big"><span class="from">${svf("dec_mcs", mcs(r.dec_mcs))} →</span> ${svf("dec_mcs_cal", `<span data-dec-cap-cal>${mcs(r.dec_mcs_cal)}</span>`)}</div>
-        <div class="sm mut">${svf("dec_rate_mbps", fx(r.dec_rate_mbps, 0))} → ${svf("dec_rate_cal_mbps", fx(r.dec_rate_cal_mbps, 0))} Mb/s${nil(r.dec_margin_db) ? "" : ` · ${T("留", "margin")} ${plain(r.dec_margin_db)} dB`}</div></div>
+        <div class="sm mut">${svf("dec_rate_mbps", fx(r.dec_rate_mbps, 0))} → ${svf("dec_rate_cal_mbps", fx(r.dec_rate_cal_mbps, 0))} Mb/s${nil(r.dec_margin_db) ? "" : ` · ${T("留", "margin")} ${plain(r.dec_margin_db)} dB`}</div>
+        ${r.dec_cal_per_verdict ? `<div class="sm">${svf("dec_mcs_cal_per", perMark(r.dec_mcs_cal_per, r.dec_cal_per_verdict, r.dec_cal_per_margin_db, r.dec_cal_per_margin_ci_db, d.dec_cal_per_margin_db, r.dec_cal_per_lost))} <span class="mut" data-per-rate>${svf("dec_rate_cal_per_mbps", fx(r.dec_rate_cal_per_mbps, d.dec_rate_cal_per_mbps))} Mb/s</span></div>` : `<div class="sm mut" data-per-verdict="">${T("这条链没有扫过", "this chain was not swept")}</div>`}</div>
       <div><span class="eyebrow">pJ/bit · ${T("合规上限处", "at the conformance cap")}</span><div class="big">${svf("power_cal", pj(r.power_cal))}</div>
         <div class="sm">${W.footing.decoder_counted_in_pj ? T("计解码器", "decoder counted") : `<span class="dg">${T("不计解码器", "decoder not counted")}</span>`} <span class="mut">· ${T("解码器上限处", "at the decoder cap")} ${svf("power_dec", pj(r.power_dec))} → ${svf("power_dec_cal", `<span data-pj-dec-cal>${pj(r.power_dec_cal)}</span>`)}</span></div></div></div>`;
     const wfk = r.waveform + "_evm_db", ast = pstate("ay");

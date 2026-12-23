@@ -55,10 +55,21 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           if [ "${{ matrix.jit }}" = "1" ]; then pip install -e ".[test,jit]"; else pip install -e ".[test]"; fi
-      - name: Tests
+      # The suite in two parts (ROADMAP C13; tests/conftest.py, tests/test_ci_split.py).  The test files
+      # that reach a decoder kernel run in all three jobs; the ones that reach none are the same with the
+      # JIT on or off, so the job with the JIT off leaves them out.  They run in a process of their own:
+      # nothing an earlier file computed sits in a cache there, and a listed test that decodes fails.
+      # The job with the JIT off also leaves out the examples' smoke runs (decided 2026-12-22): a third
+      # of its time, run with the JIT on in the two other jobs and again by the examples job below.
+      # What goes with them: that every example starts without numba installed.
+      - name: Tests that reach a decoder kernel
         env:
           MMW60_NO_JIT: ${{ matrix.jit == '0' && '1' || '' }}
-        run: pytest -q
+          NO_SMOKE: ${{ matrix.jit == '0' && '--deselect tests/test_examples.py::test_example_runs_at_smoke_size' || '' }}
+        run: pytest -q --decoding-only $NO_SMOKE
+      - name: Tests that reach no decoder kernel (tests/kernel_free.txt)
+        if: ${{ !cancelled() && matrix.jit == '1' }}
+        run: pytest -q --kernel-free-only
 
   examples:
     # every example end to end at smoke size (tools/run_examples.py --smoke):
