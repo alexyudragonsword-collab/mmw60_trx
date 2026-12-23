@@ -18,6 +18,13 @@ check lands there.  Until 2026-11-13 the sequence ran at wifitrx's default
 drive, which lands wherever the PA's gain puts it (ROADMAP C8); the last
 sensitivity section shows where that is and what it reads.
 
+Every step captures 8 symbols (data/spec: assumed.cal_capture_symbols)
+except the DPD step: since wifitrx 0.7.53 it trains on a burst of its own,
+at least 6528 Nyquist-rate samples, and each column prints how many symbols
+that was (``CalRun.dpd_train_symbols``).  The capture-length section reads
+K = 32 on 8- and 32-symbol captures with and without the DPD step, then over
+24 training waveforms.
+
 ROADMAP C7: the final check's loopback read three ways per column
 (``calcheck.loopback_views``) — until wifitrx 0.7.46 the 2.56 GHz
 isolation view sat 10 dB under its modem view because of the capture
@@ -162,10 +169,11 @@ def main(argv=None) -> int:
             v = r.final_views
             print(f"{r.n_symbols:>8} {r.capture_samples:>8} {r.dpd_train_symbols:>7} {dpd:7.1f} {v['evm_modem_db']:9.1f} "
                   f"{v['tx_evm_modem_db']:9.1f} {v['rx_evm_modem_db']:9.1f}")
-        no_dpd = run_cal_at(fe, k, base, standard="11ac", with_dpd=False, obo_db=fe.obo_db)
-        v = no_dpd.final_views
-        print(f"{no_dpd.n_symbols:>8} {no_dpd.capture_samples:>8} {'—':>7} {'off':>7} {v['evm_modem_db']:9.1f} "
-              f"{v['tx_evm_modem_db']:9.1f} {v['rx_evm_modem_db']:9.1f}")
+        for n_sym in (runs[4].n_symbols, 32):                      # without the DPD step: what the capture alone does
+            no_dpd = run_cal_at(fe, k, base, standard="11ac", with_dpd=False, n_symbols=n_sym, obo_db=fe.obo_db)
+            v = no_dpd.final_views
+            print(f"{no_dpd.n_symbols:>8} {no_dpd.capture_samples:>8} {'—':>7} {'off':>7} {v['evm_modem_db']:9.1f} "
+                  f"{v['tx_evm_modem_db']:9.1f} {v['rx_evm_modem_db']:9.1f}")
         print(f"the training waveform's random data, waveform_seed 0-{N_SEEDS - 1} (the rows above are seed 0), at the same "
               "back-off: how often the DPD step writes a predistorter and what it gains at the PA output (dB, its own "
               "readings)")

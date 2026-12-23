@@ -321,6 +321,12 @@ def test_every_screen_draws_from_the_baseline_without_errors(host, browser):
     page.click("#nav-calibration")
     assert f"{cal['irr_after_cal_db']['20000000.0']:.1f}" in page.text_content("#screen-calibration")
     assert "degraded" in page.text_content("#screen-calibration") or "降级" in page.text_content("#screen-calibration")
+    # what the DPD step trained on is the report's, column by column, and so is the minimum it is held to
+    trained = page.eval_on_selector_all("#screen-calibration [data-dpd-train]",
+                                        "els => els.map(e => e.textContent.trim())")
+    want = [c["dpd_train_symbols"] for c in cal["columns"]]
+    assert trained and trained == [str(n) for n in want if n is not None]
+    assert str(cal["dpd_min_train_samples"]) in page.text_content("#screen-calibration")
     head = g.sc_vs_ofdm_headline(base["array"]["report"])
     page.click("#nav-ay")
     assert f"{head['same_modulation_16qam_3_4']['sc_advantage_pct']:.0f}" in page.text_content("#screen-ay")
