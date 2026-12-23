@@ -1,5 +1,5 @@
 engine: upclocked wifitrx time-domain baseband (linearised PA / PN models, no cycle-accurate PLL) -- spur / IM conclusions not endorsed
-mmw60 0.3.0; full; ay_sc at 60.48 GHz, 1.76 Gchip/s; crystals 20 + 20 ppm: offset 2.4192 MHz
+mmw60 0.4.0; full; ay_sc at 60.48 GHz, 1.76 Gchip/s; crystals 20 + 20 ppm: offset 2.4192 MHz
 [spec] = read in the original, quoted in data/spec; [survey, unverified] = read from a search snippet only; [assumed] = this library's choice; [derived] = computed from entries
 
 == 1. what the estimate runs on ==

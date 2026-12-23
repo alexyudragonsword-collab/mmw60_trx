@@ -1,5 +1,5 @@
 engine: upclocked wifitrx time-domain baseband (linearised PA / PN models, no cycle-accurate PLL) -- spur / IM conclusions not endorsed
-mmw60 0.3.0; full; the comparison table's 11be rows on the table's front end (built from the upclock_zero_if K = 8 preset at 60.48 GHz, as example 04 builds it)
+mmw60 0.4.0; full; the comparison table's 11be rows on the table's front end (built from the upclock_zero_if K = 8 preset at 60.48 GHz, as example 04 builds it)
 [spec] = read in the original, quoted in data/spec; [survey, unverified] = read from a search snippet only; [assumed] = this library's choice; [derived] = computed from entries
 
 == 1. what is checked ==
