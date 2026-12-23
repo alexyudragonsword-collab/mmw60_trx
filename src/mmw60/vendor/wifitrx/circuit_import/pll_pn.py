@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/circuit_import/pll_pn.py
+# Vendored from wifi_trx_cal@fc4cefb8243a242a69442c4f8677827eddec7391: src/wifitrx/circuit_import/pll_pn.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 # CSV-loading concept from pll_simulator:src/pllsim/fit.py (load_pn_csv),
 # self-contained re-implementation.  See PROVENANCE.md.

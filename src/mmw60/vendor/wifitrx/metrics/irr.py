@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/metrics/irr.py
+# Vendored from wifi_trx_cal@fc4cefb8243a242a69442c4f8677827eddec7391: src/wifitrx/metrics/irr.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """Measured image-rejection and LO-leakage metrics from captures."""
 from __future__ import annotations

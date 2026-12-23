@@ -237,12 +237,17 @@ def test_the_baseline_calibration_is_the_accepted_example_03():
     text = (EXPECTED / "03_calibration_at_k.txt").read_text(encoding="utf-8").splitlines()
     heads = [i for i, ln in enumerate(text) if re.match(r"== K = \d+, base ", ln)]
     assert len(heads) == len(rep["columns"]) == 6
-    n = 0
+    n, trained = 0, []
     for col, start in enumerate(heads):
         end = next(i for i in range(start + 1, len(text)) if text[i].startswith("== "))
         # the column's own lines; where the sequence ran more than once to land on the back-off, the last pass
         lines = {ln.split()[1]: ln.split() for ln in text[start + 1:end] if re.match(r"  K=\d+ +\w+ ", ln)}
         assert rep["columns"][col]["passes"] == sum(1 for ln in text[start + 1:end] if " tx_lpf_corner " in ln)
+        # what the DPD step trained on is its own length, not the capture's (wifitrx 0.7.53, mmw60_trx#103)
+        (cap, on), = [re.match(r"  capture: (\d+) symbols; the DPD step trained on (\d+) ", ln).groups()
+                      for ln in text[start + 1:end] if ln.startswith("  capture: ")]
+        assert (int(cap), int(on)) == (rep["columns"][col]["capture_symbols"], rep["columns"][col]["dpd_train_symbols"])
+        trained.append(int(on))
         for step in rep["steps"]:
             cell = step["cells"][col]
             if cell is None:
@@ -254,6 +259,10 @@ def test_the_baseline_calibration_is_the_accepted_example_03():
                 assert f[3:5] == [cell["metric"], f"{cell['value']:.2f}"], (col, step["step"])
             n += 1
     assert n == 6 * 12
+    # the fewest symbols that hold 6528 Nyquist-rate samples, by the FFT the column's waveform has: K = 1 and
+    # K = 32 on the 20 MHz base are 64-point (80 samples a symbol) -> 82; K = 4 / 8 are wifitrx's own 80 / 160 MHz
+    # waveforms (320 / 640) -> 21 / 11; K = 16 (320 MHz) and the 11be 80 MHz base already hold them in 8
+    assert trained == [82, 21, 11, 8, 82, 8] and rep["dpd_min_train_samples"] == 6528
     irr = rep["irr_after_cal_db"]
     assert (f"{irr['20000000.0']:.1f}", f"{irr['80000000.0']:.1f}") == ("53.6", "53.8")
 

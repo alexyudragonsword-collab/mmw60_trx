@@ -147,13 +147,17 @@
     - {doc: cairn/topology-a.md, text: "带上它在 8 dB 回退上 TX EVM 从 {chip8} 到 {prog8} dB"}
 
 
-- name: ex03 K = 32 on the 11ac 20 MHz base (640 MHz) — the capture length decides the DPD, not the bandwidth
+- name: ex03 K = 32 on the 11ac 20 MHz base (640 MHz) — the same 82-symbol DPD training burst, read on 8- and 32-symbol captures, with and without the DPD step
   values:
-    s8: {example: "03", after: "== sensitivity: capture length", line: "8 1280 {*} {*} {} {*}"}
-    s32: {example: "03", after: "== sensitivity: capture length", line: "32 5120 {*} {*} {} {*}"}
-    nodpd: {example: "03", after: "== sensitivity: capture length", line: "8 1280 off {*} {} {*}"}
+    # the rows of the first table: the DPD step trained on 82 symbols (wifitrx 0.7.53), or "—  off"
+    s8: {example: "03", after: "== sensitivity: capture length", line: "8 1280 82 {*} {*} {} {*}"}
+    s32: {example: "03", after: "== sensitivity: capture length", line: "32 5120 82 {*} {*} {} {*}"}
+    off8: {example: "03", after: "== sensitivity: capture length", line: "8 1280 — off {*} {} {*}"}
+    off32: {example: "03", after: "== sensitivity: capture length", line: "32 5120 — off {*} {} {*}"}
   quotes:
-    - {doc: cairn/topology-b.md, text: "仅发 EVM {s8} dB，与不开 DPD 的 {nodpd} dB 相同；采 32 个符号（5120 样本）是 {s32} dB"}
+    - {doc: cairn/topology-b.md, text: "采 8 个符号仅发 EVM {s8} dB（不开 DPD {off8}），采 32 个符号是 {s32} dB（不开 DPD {off32}）"}
+    - {doc: cairn/topology-b.md, text: "所以 8 与 32 之间的 {s8 - s32} dB 出在 DPD 这一步上"}
+    - {doc: cairn/topology-b.md, text: "在评分波形上比不加还差 {s8 - off8} dB"}
 
 - name: ex04 the pllsim x10 LO profile against the 11ad pole-zero one (IPN, K = 8 phase-noise ICI)
   values:
@@ -230,7 +234,7 @@
     gp: {example: "09", after: "== 4. wifitrx's DPD step on each PA", line: "11ad EM 8 {*} {*} {*} {} {*}"}
     gs: {example: "09", after: "== 4. wifitrx's DPD step on each PA", line: "presets 8 {*} {*} {*} {} {*}"}
   quotes:
-    - {doc: ROADMAP.md, text: "拿回 {gp} dB（{p0} → {p1}），对测量形状（现在的预设）拿回 {gs} dB（{s0} → {s1}）"}
+    - {doc: ROADMAP.md, text: "拿回 {gp} dB（{p0} → {p1}，一轮都没写入），对测量形状（现在的预设）拿回 {gs} dB（{s0} → {s1}）"}
 
 - name: ex11 CFO lost beyond the L-STF range at K = 4 without the multi-link estimate, topology A and topology B (11ac 20 MHz base, 400 packets per cell)
   values:

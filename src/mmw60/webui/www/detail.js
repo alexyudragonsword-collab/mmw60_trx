@@ -225,6 +225,8 @@ function renderCalibration() {
       { h: T("modem：回环 / TX / RX dB", "modem: loopback / TX / RX, dB"), r: 1, f: c => (c.modem_view ? m(`${fx(c.modem_view.evm_modem_db, 1)} / ${fx(c.modem_view.tx_evm_modem_db, 1)} / ${fx(c.modem_view.rx_evm_modem_db, 1)}`) : "—") },
       { h: "RX NF dB", r: 1, f: c => (c.modem_view ? m(fx(c.modem_view.rx_nf_db, 1)) : "—") },
       { h: T("isolation / CPE first dB", "isolation / CPE first, dB"), r: 1, f: c => (c.three_views ? m(`${fx(c.three_views.isolation_db, 1)} / ${fx(c.three_views.isolation_cpe_first_db, 1)}`) : "—") },
-      { h: T("捕获：符号 / 样本", "Capture: symbols / samples"), r: 1, f: c => `${plain(c.capture_symbols)} / ${plain(c.capture_samples)}` }], cols)}</section>`;
+      { h: T("捕获：符号 / 样本", "Capture: symbols / samples"), r: 1, f: c => `${plain(c.capture_symbols)} / ${plain(c.capture_samples)}` },
+      { h: T("DPD 步训练的符号数", "Symbols the DPD step trained on"), r: 1, f: c => (c.dpd_train_symbols == null ? "—" : `<span data-dpd-train>${plain(c.dpd_train_symbols)}</span>`) }], cols)}
+      <p class="xs mut">${T(`DPD 步在一段不短于 ${plain(C.dpd_min_train_samples)} 个奈奎斯特样点的突发上训练，捕获比它短时这一步自己加长；其余各步与首尾两次打分用捕获的长度。`, `The DPD step trains on a burst of at least ${plain(C.dpd_min_train_samples)} Nyquist-rate samples and lengthens it by itself when the capture is shorter; every other step and both scorings use the capture's length.`)}</p></section>`;
   return `<div class="page">${body}</div>`;
 }

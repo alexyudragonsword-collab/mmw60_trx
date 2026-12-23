@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/cal/dpd_cal.py
+# Vendored from wifi_trx_cal@fc4cefb8243a242a69442c4f8677827eddec7391: src/wifitrx/cal/dpd_cal.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """DPD calibration through the TX -> loopback -> RX observation path.
 
@@ -27,6 +27,8 @@ predistorter the observation reads worse than none is not programmed.
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
 from ..chain.agc import CAL_OBSERVATION_STATE
@@ -37,7 +39,7 @@ from ..metrics import aclr, evm
 from ..metrics.cpe import correct_cpe_equalized
 from ..pa.gmp import GMPModel
 from ..dpd.bounded import BoundedDPD
-from ..waveform.ofdm import OFDMWaveform, demodulate_ofdm
+from ..waveform.ofdm import OFDMConfig, OFDMWaveform, demodulate_ofdm
 from .base import CalResult
 from .sync import align_delay, compensate_delay, loopback_capture_aligned
 
@@ -51,6 +53,38 @@ def _capture(tx: TxChain, rx: RxChain, path: LoopbackPath,
     search widens itself when needed (``sync.loopback_capture_aligned``)."""
     return loopback_capture_aligned(tx, rx, path, x, n_warmup=n_warmup,
                                     n_guard=n_guard, seed=seed)
+
+
+#: Fewest Nyquist-rate samples (symbols x (FFT + CP)) the one-shot DPD
+#: trains on -- the length of the default 80 MHz 11ax burst (6 symbols of
+#: 1088), the shortest at which a 4x longer burst no longer moves the
+#: PA-output EVM of traffic (-42.87 -> -42.85 dB).
+#:
+#: The predistorter is a model of the PA only up to the largest amplitude
+#: it was fitted on, and ``BoundedDPD`` holds the edge gain beyond it.
+#: How far a burst's envelope reaches is set by how many independent
+#: samples it has, i.e. by its time-bandwidth product -- not by its
+#: symbol count.  The default narrowband bursts are short on that
+#: measure (11ac/n 20 MHz: 24 x 80 = 1920): that one peaked 8.73 dB over
+#: its rms, 0.06 % of traffic samples lie beyond, and they cost 2 dB of
+#: TX EVM (-42.5 -> -44.5 dB, B48); the short fit alone is worth another
+#: 0.4-0.7 dB at 11ax 20 / 40 MHz, where the envelope was not the limit.
+DPD_MIN_TRAIN_SAMPLES = 6528
+
+
+def dpd_training_config(cfg: OFDMConfig) -> OFDMConfig:
+    """The burst the one-shot DPD is trained (and its ``evm_db`` read)
+    on: ``cfg`` itself when it already holds ``DPD_MIN_TRAIN_SAMPLES``
+    Nyquist-rate samples, otherwise ``cfg`` with more symbols.  At the
+    default burst lengths 80 MHz and wider are unchanged; 20 / 40 MHz
+    grow 1.7-4x.
+
+    One function so that everything that re-reads the step's figure --
+    the temperature study, the tracker -- reads it on the same burst.
+    """
+    per_symbol = cfg.fft_size + cfg.cp_len
+    need = -(-DPD_MIN_TRAIN_SAMPLES // per_symbol)
+    return cfg if cfg.n_symbols >= need else replace(cfg, n_symbols=need)
 
 
 def pa_out_evm_db(tx: TxChain, wf: OFDMWaveform, drive_scale: float,
@@ -104,7 +138,14 @@ def calibrate_dpd(tx: TxChain, rx: RxChain, wf: OFDMWaveform,
     sample-spaced basis; a PA whose memory is fixed in seconds
     (``ReferencePA(fs=..., fir_fs=...)``) run at ``fs`` needs ``fs /
     fir_fs`` here, or the predistorter's memory shrinks with the sampling
-    rate while the PA's does not (issue #5)."""
+    rate while the PA's does not (issue #5).
+
+    ``wf`` is trained on as given.  The predistorter is valid up to this
+    burst's peak (``estimated["train_peak_db"]`` over its rms) and only
+    holds its edge gain beyond; the calibration sequence passes
+    ``generate_ofdm(dpd_training_config(cfg))`` so that the peak is a
+    property of the bandwidth's statistics rather than of one short
+    draw (B48)."""
     if path is None:
         path = LoopbackPath(atten_db=40.0, delay_ns=6.0)
     fs = tx.fs
@@ -177,6 +218,11 @@ def calibrate_dpd(tx: TxChain, rx: RxChain, wf: OFDMWaveform,
         name="dpd",
         estimated={"order": order, "memory_depth": memory_depth,
                    "tap_spacing": int(tap_spacing), "x_max": x_max,
+                   # the envelope the predistorter was fitted over, as a
+                   # peak-to-rms ratio of the training burst
+                   "train_symbols": int(wf.config.n_symbols),
+                   "train_peak_db": round(float(20.0 * np.log10(
+                       x_max / np.sqrt(np.mean(np.abs(x) ** 2)))), 3),
                    "kept_iteration": kept,
                    "observed_evm_db": [round(v, 3) for v in observed]},
         corrections={"dpd": (

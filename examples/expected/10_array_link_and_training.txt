@@ -53,8 +53,8 @@ B 11ac 20M x8 (160 MHz)      4    7.1    6.9     298     120      250       668 
 B 11ac 20M x8 (160 MHz)     16    7.1    6.9    1194     480      250      1923  MCS4    312   6165      4627      7703
 B 11ac 20M x8 (160 MHz)     64    1.9    3.8    2613    1920      252      4785  MCS7    520   9202      5509     12894
 A 11be 80M (IF extender)     1    7.1    6.9      75       0      622       697  MCS5    288   2418      2418      2418
-A 11be 80M (IF extender)     4    7.1    6.9     298     120      622      1041  MCS5    288   3611      3194      4027
-A 11be 80M (IF extender)    16    7.1    6.9    1194     480      622      2296  MCS5    288   7966      6301      9631
+A 11be 80M (IF extender)     4    7.1    6.9     298     120      622      1041  MCS5    288   3611      3195      4027
+A 11be 80M (IF extender)    16    7.1    6.9    1194     480      622      2296  MCS5    288   7966      6301      9632
 A 11be 80M (IF extender)    64    1.9    3.8    2613    1920      622      5155  MCS7    360  14308      8979     19637
 PA = N_tx x Pout / PAE(Pout) at the per-element output (class-B law; the EIRP limit backs every element off together from some N on, and PAE drops with it); PS = (N_tx + N_rx) phase shifters; rest = synthesizers, converters, FFT, decoder (and topology A's chip PA and DPD) as in the comparison table; LNA / mixer per receive element not counted, as in the single-element column; N = 1 is the comparison table's own column
 

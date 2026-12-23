@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/link/spur_planning.py
+# Vendored from wifi_trx_cal@fc4cefb8243a242a69442c4f8677827eddec7391: src/wifitrx/link/spur_planning.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 # Fractional-spur prediction adapted from
 # pll_simulator:src/pllsim/core/dtcspurs.py (mechanistic EFM1 + DTC

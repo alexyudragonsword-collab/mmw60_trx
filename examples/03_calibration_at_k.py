@@ -18,6 +18,13 @@ check lands there.  Until 2026-11-13 the sequence ran at wifitrx's default
 drive, which lands wherever the PA's gain puts it (ROADMAP C8); the last
 sensitivity section shows where that is and what it reads.
 
+Every step captures 8 symbols (data/spec: assumed.cal_capture_symbols)
+except the DPD step: since wifitrx 0.7.53 it trains on a burst of its own,
+at least 6528 Nyquist-rate samples, and each column prints how many symbols
+that was (``CalRun.dpd_train_symbols``).  The capture-length section reads
+K = 32 on 8- and 32-symbol captures with and without the DPD step, then over
+24 training waveforms.
+
 ROADMAP C7: the final check's loopback read three ways per column
 (``calcheck.loopback_views``) — until wifitrx 0.7.46 the 2.56 GHz
 isolation view sat 10 dB under its modem view because of the capture
@@ -103,6 +110,9 @@ def main(argv=None) -> int:
         print(f"  scoring waveform: {run.waveform}; loopback EVM before/after: "
               f"{'—' if run.evm_before_db is None else f'{run.evm_before_db:.1f}'} / "
               f"{'—' if run.evm_after_db is None else f'{run.evm_after_db:.1f}'} dB  [{time.time() - t0:.0f}s]")
+        if run.dpd_train_symbols is not None:
+            print(f"  capture: {run.n_symbols} symbols; the DPD step trained on {run.dpd_train_symbols} "
+                  f"(peak {run.dpd_train_peak_db:.2f} dB over rms)")
         if run.final_views:
             v = run.final_views
             print(f"  final EVM as a standard receiver reads it: loopback {v['evm_modem_db']:.1f}, TX alone "
@@ -150,34 +160,46 @@ def main(argv=None) -> int:
     if not quick:
         k, base = 32, 20e6
         print(f"\n== sensitivity: capture length at K = {k}, base {base / 1e6:g} MHz (assumed.cal_capture_symbols) ==")
-        print(f"{'symbols':>8} {'samples':>8} {'dpd':>7} {'loopback':>9} {'TX alone':>9} {'RX alone':>9}   (EVM dB; the first row is the column above)")
+        print(f"{'symbols':>8} {'samples':>8} {'dpd on':>7} {'dpd':>7} {'loopback':>9} {'TX alone':>9} {'RX alone':>9}   "
+              "(EVM dB; the first row is the column above; dpd on = the symbols the DPD step trained on)")
         for n_sym in (runs[4].n_symbols, 32):
             r = runs[4] if n_sym == runs[4].n_symbols else run_cal_at(fe, k, base, standard="11ac", n_symbols=n_sym,
                                                                           obo_db=fe.obo_db)
             dpd = next(row.value for row in r.rows if row.step == "dpd")
             v = r.final_views
-            print(f"{r.n_symbols:>8} {r.capture_samples:>8} {dpd:7.1f} {v['evm_modem_db']:9.1f} {v['tx_evm_modem_db']:9.1f} "
-                  f"{v['rx_evm_modem_db']:9.1f}")
-        no_dpd = run_cal_at(fe, k, base, standard="11ac", with_dpd=False, obo_db=fe.obo_db)
-        v = no_dpd.final_views
-        print(f"{no_dpd.n_symbols:>8} {no_dpd.capture_samples:>8} {'off':>7} {v['evm_modem_db']:9.1f} {v['tx_evm_modem_db']:9.1f} "
-              f"{v['rx_evm_modem_db']:9.1f}")
+            print(f"{r.n_symbols:>8} {r.capture_samples:>8} {r.dpd_train_symbols:>7} {dpd:7.1f} {v['evm_modem_db']:9.1f} "
+                  f"{v['tx_evm_modem_db']:9.1f} {v['rx_evm_modem_db']:9.1f}")
+        for n_sym in (runs[4].n_symbols, 32):                      # without the DPD step: what the capture alone does
+            no_dpd = run_cal_at(fe, k, base, standard="11ac", with_dpd=False, n_symbols=n_sym, obo_db=fe.obo_db)
+            v = no_dpd.final_views
+            print(f"{no_dpd.n_symbols:>8} {no_dpd.capture_samples:>8} {'—':>7} {'off':>7} {v['evm_modem_db']:9.1f} "
+                  f"{v['tx_evm_modem_db']:9.1f} {v['rx_evm_modem_db']:9.1f}")
         print(f"the training waveform's random data, waveform_seed 0-{N_SEEDS - 1} (the rows above are seed 0), at the same "
               "back-off: how often the DPD step writes a predistorter and what it gains at the PA output (dB, its own "
               "readings)")
-        print(f"{'K':>3} {'symbols':>8} {'samples':>8} {'written':>8} {'gain mean':>10} {'median':>7} {'max':>6} {'>= 1 dB':>8}")
+        print(f"{'K':>3} {'symbols':>8} {'samples':>8} {'dpd on':>7} {'written':>8} {'gain mean':>10} {'median':>7} {'max':>6} "
+              f"{'>= 1 dB':>8}")
+        written, trained = [], set()
         for kk in (1, k):
             for n_sym in (runs[4].n_symbols, 32):
-                gains, wrote, smp = [], 0, 0
+                gains, wrote, smp, on = [], 0, 0, set()
                 for s in range(N_SEEDS):
                     r = run_cal_at(fe, kk, base, standard="11ac", n_symbols=n_sym, obo_db=fe.obo_db, waveform_seed=s)
                     wrote += bool(r.dpd_kept)
                     gains.append(r.dpd_before_db - r.dpd_after_db)
                     smp = r.capture_samples
-                print(f"{kk:>3} {n_sym:>8} {smp:>8} {f'{wrote}/{N_SEEDS}':>8} {np.mean(gains):10.2f} {np.median(gains):7.2f} "
-                      f"{max(gains):6.2f} {sum(g >= 1.0 for g in gains):>8}", flush=True)
-        print("the capture length is not what decides the DPD step here: at this back-off it writes a predistorter for a "
-              "minority of training waveforms, at K = 1 as at K = 32")
+                    on.add(r.dpd_train_symbols)
+                written.append(wrote)
+                trained |= on
+                print(f"{kk:>3} {n_sym:>8} {smp:>8} {'/'.join(str(x) for x in sorted(on)):>7} {f'{wrote}/{N_SEEDS}':>8} "
+                      f"{np.mean(gains):10.2f} {np.median(gains):7.2f} {max(gains):6.2f} {sum(g >= 1.0 for g in gains):>8}",
+                      flush=True)
+        print(f"the DPD step trains on its own burst (wifitrx 0.7.53: at least 6528 Nyquist-rate samples), here "
+              f"{'/'.join(str(x) for x in sorted(trained))} symbols whatever the capture: the capture length changes the other "
+              f"steps and the scoring only.  The step writes a predistorter for {min(written)}-{max(written)} of {N_SEEDS} "
+              "training waveforms.  (On wifitrx 0.7.50 it trained on the capture itself and wrote one for 1-6 of 24 at 8 and "
+              "at 32 symbols: neither capture was long enough, which this table then read as 'the capture length is not what "
+              "decides'.)")
     if not quick:
         k, base = 8, 20e6
         print(f"\n== sensitivity: wifitrx's default drive at K = {k}, base {base / 1e6:g} MHz (how this example ran "

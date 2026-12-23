@@ -97,6 +97,8 @@ authoring_mode: ai_generated
   `irr_table` 接一份校准结果的 IRR；不给就用已验收的 `derived.irr_after_cal_measured_db`（它属于预设，study 离开预设时 `freshness` 会说）。
 - `calibration_report(study, plan=)`：按示例 03 的做法真跑 wifitrx 的序列（铁律 4）。**两种判定分开**：`status_wifitrx` 是 wifitrx 自己的；`status_summary` 是示例 03 汇总表的——
   `calcheck.compare_runs` 把比第一列差 3 dB 以上的 ok 也记成 degraded，那是本库的规则。`irr_after_cal_db` 取 tx_iq / rx_iq 两步的较小值（`calcheck.irr_after_cal`），K = 1 / 4 两列算出来 53.6 / 53.8 dB，就是已验收的表。
+  2026-12-23（wifitrx 0.7.54）起每列带 `dpd_train_symbols`（DPD 步实际训练了多少个符号，`CalRun.dpd_train_symbols`；不带 DPD 时是 null），报告顶层带 `dpd_min_train_samples`（wifitrx 的 `DPD_MIN_TRAIN_SAMPLES`，6528 个奈奎斯特样点）：
+  DPD 步不再在采集上训练，捕获长度一栏说不了它用了多少。页面在“各列的运行条件与最终读数”里多一列，下面一句注里的下限从报告里取（页面不写结果数字）。
 - `row_detail(table, label, calibration)`：一行的数、在它自己的链上跑过的校准列（零中频 be 行才可能有）、IRR 查的是哪一列、可复现卡。
 - `array_report(study)`：就是 `arrayreport.build`（示例 10 的每一个数；2026-11-19 起示例只负责印），跑在 study 的前端和方案上；另给每个方案对应同台表的哪一行（`table_row_of`）
   和 EIRP 上限从多少个单元起作用（`eirp_limit`：预设回退下 36，按真实阵列增益搜出来的，和示例一样）。阵列链路是视距、平坦信道，表单的信道旋钮不进来（`array_inputs`），多径只经存着的 ay 门限。
@@ -172,7 +174,7 @@ authoring_mode: ai_generated
 
 - `gui_baseline.check`：缺文件、规范表摘要变了、vendored pin 变了、不是预设、是试算——都红。修法是重建，时机就是示例的期望输出重新验收的那一刻。
 - 与已验收输出逐项对：阵列与 SC 对 OFDM 两份直接**把示例 10 / 15 的打印函数在基线报告上重放一遍，要求与 `examples/expected` 逐行相同**（这两个示例本来就只负责印 `build` 返回的东西，
-  所以这一条守住了两页上的每一个数）；同台表逐行对示例 04 的底板、时域 EVM、两个上限、速率、pJ/bit；校准逐列逐步对示例 03 的 wifitrx 判定和读数（6 × 12 格）。
+  所以这一条守住了两页上的每一个数）；同台表逐行对示例 04 的底板、时域 EVM、两个上限、速率、pJ/bit；校准逐列逐步对示例 03 的 wifitrx 判定和读数（6 × 12 格）；2026-12-23 起也对每列的 `capture:` 一行（采集的符号数、DPD 步训练的符号数，预设上是 8 对 82 / 21 / 11 / 8 / 82 / 8）。
   2026-11-21 加：示例 04 §3 / §4 的每行分项与功耗分块（149 个分项、151 个功耗格）按报告的 `display` 小数位舍入后就是示例印的字——`DISPLAY` 与示例的格式串是两处，这条把它们拴在一起（四种变异各红一次）。没对的还有 §4b 解码器那几列、`terms_share_pct`、`pj_ratio`。
 
 ## 4. 宿主与队列：`src/mmw60/webhost.py`、`src/mmw60/appbridge.py`（2026-11-19）

@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/handoff/replay.py
+# Vendored from wifi_trx_cal@fc4cefb8243a242a69442c4f8677827eddec7391: src/wifitrx/handoff/replay.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """Consume a cal-state file from the outside, the way its recipient will.
 
@@ -30,6 +30,9 @@ rules this module is built around:
 * **Every key is accounted for.**  ``residuals.values`` keys come back
   applied, skipped-with-reason (from the spec's own ``role``), dropped
   as a declared duplicate (named, from the file's ``duplicates`` list),
+  left out as ``contained`` (its effect is already inside an applied
+  key's reading, from the file's ``contained`` list — the TX IQ image
+  inside a PA-output DPD figure, B56),
   or — loudly — ``no_recipe``, which is a defect in this module rather
   than in the file.  Silence is the failure mode this table exists to
   prevent: the peer replay silently discarded the transmit image figure
@@ -60,6 +63,22 @@ from ..waveform.tone_plan import from_record
 #: cubic (+2.5 dB in the term).  An isolation study (backlog B13)
 #: pinned every isolated source to within 0.7 dB of its shipped
 #: figure.  Both bands are symmetric; the sweep is the provenance.
+#:
+#: Swept again for 0.7.53 (chain seeds 0-9, recommended corners), after
+#: the distortion term went in at its in-band level (B48): TX mean
+#: +0.43, std 0.50, absmax 1.44 (the same sweep on 0.7.52: +0.04 / 0.47
+#: / 0.87); RX +0.22 / 0.38 / 0.80.  At 160 MHz TX +0.23 / 0.53 / 1.13.
+#: The bands are unchanged.  The TX mean is the IQ residual counted
+#: twice -- once inside the DPD term, once as its own worst-tone term
+#: (B56): at the after_recal bounds it adds 0.69 dB and one part in the
+#: temperature fixture leaves the band at 85 degC (+2.16 dB).
+#:
+#: 0.7.54: a file now declares the image to be inside the DPD figure
+#: (``residuals.contained``) and the sum leaves it out.  Same sweep: TX
+#: mean -0.02, std 0.51, absmax 1.06; at 160 MHz +0.08 / 0.55 / 0.97;
+#: RX as before.  The fixture part at 85 degC reads +1.47 dB.  What
+#: spread is left is mostly the LO phase-noise draw the DPD figure and
+#: the closure target each get (one per capture length, B48).
 GAP_BAND_DB = {"tx": (-2.0, 2.0), "rx": (-2.0, 2.0)}
 
 #: Per-view closure target.  Everything with role="total" is refused as
@@ -129,7 +148,11 @@ class ReplayResult:
         lines.append("per-term (each applied alone):")
         for key, value in sorted(self.terms_db.items(),
                                  key=lambda kv: kv[1], reverse=True):
-            lines.append(f"  {key:36s} {value:8.2f} dB")
+            inside = (self.accounting.get(key) or {}).get("status") \
+                == "contained"
+            lines.append(f"  {key:36s} {value:8.2f} dB"
+                         + ("   (contained, not in the sum)" if inside
+                            else ""))
         if self.temp_c is not None and self.values_used:
             # the surface actually injected: at another temperature it is
             # synthesised, and a reader must be able to see the numbers
@@ -180,11 +203,23 @@ def _butterworth_droop(y: np.ndarray, fc_hz: float, fs: float,
 
 
 def _additive_error(y: np.ndarray, evm_db: float,
-                    seed: int = 0) -> np.ndarray:
-    """Complex Gaussian error at ``evm_db`` relative to signal power."""
+                    seed: int = 0, occupancy: float = 1.0) -> np.ndarray:
+    """Complex Gaussian error at ``evm_db`` relative to signal power.
+
+    The error is white over the whole sampled band; the signal sits on
+    ``occupancy`` of it (active tones / FFT size).  With ``occupancy``
+    left at 1 the level is the error's total power -- right for thermal
+    noise, which really is spread over the band.  A figure measured on
+    the occupied tones (an EVM) needs its error at that level *there*:
+    pass the occupancy and the total is raised by 1 / occupancy.  Until
+    0.7.53 the distortion term was injected without it and read back
+    10 log10(occupancy) low: 0.90 dB on 52 of 64 tones, 0.12-0.24 dB on
+    the 11ax/be plans (B48).
+    """
     rng = np.random.default_rng(seed)
     p = float(np.mean(np.abs(y) ** 2))
-    scale = np.sqrt(10.0 ** (float(evm_db) / 10.0) * p / 2.0)
+    scale = np.sqrt(10.0 ** (float(evm_db) / 10.0) * p
+                    / float(occupancy) / 2.0)
     return y + scale * (rng.standard_normal(y.size)
                         + 1j * rng.standard_normal(y.size))
 
@@ -204,8 +239,12 @@ def _butterworth_order(cond: dict, side: str) -> int:
     return int(cond.get(f"{side}_lpf_order", 5))
 
 
-def _injectors(cond: dict, values: dict) -> dict:
+def _injectors(cond: dict, values: dict, occupancy: float = 1.0) -> dict:
     """Key -> injection closure, built against the file's conditions.
+
+    ``occupancy`` is the stimulus's active tones over its FFT size: the
+    distortion term is an in-band figure and is injected at that level
+    on the occupied tones (see ``_additive_error``).
 
     The two receive figures convert through the file's own operating
     point (``rx_input_dbm``) — that is what the condition-role key is
@@ -231,7 +270,8 @@ def _injectors(cond: dict, values: dict) -> dict:
                 y, v, fs, _butterworth_order(cond, "rx")),
         DISTORTION_KEY:
             lambda y, v, fs: _additive_error(
-                y, v, seed=int(cond.get("waveform_seed") or 0) + 1),
+                y, v, seed=int(cond.get("waveform_seed") or 0) + 1,
+                occupancy=occupancy),
     }
     if backoff is not None:
         out["rx_dc_offset.worst_dc_dbfs"] = (
@@ -382,6 +422,7 @@ def replay(path: str | os.PathLike, view: str = "tx",
     values = dict(res.get("values") or {})
     spec = res.get("specification") or {}
     duplicates = [tuple(p) for p in res.get("duplicates") or []]
+    contained = [tuple(p) for p in res.get("contained") or []]
     cond = doc.get("conditions") or {}
     if not values:
         raise ValueError("no residuals block — written before B10? "
@@ -408,7 +449,7 @@ def replay(path: str | os.PathLike, view: str = "tx",
     cfg = stimulus_config(cond)
     ref = generate_ofdm(cfg)
     fs = cfg.sample_rate_hz
-    injectors = _injectors(cond, values)
+    injectors = _injectors(cond, values, cfg.n_active / cfg.fft_size)
 
     # -- accounting: settle every key's fate first, then apply ----------
     accounting: dict[str, dict] = {}
@@ -468,6 +509,21 @@ def replay(path: str | os.PathLike, view: str = "tx",
                           "inject — a defect in the replay, not in the "
                           "file"}
 
+    # A key the file declares to be inside another key's reading is
+    # left out of the sum when that other key is applied in this view --
+    # and only then: with the outer key absent, skipped or in the other
+    # plane, the inner one is the only statement of its effect.
+    inner_of: dict[str, str] = {}
+    for inner, outer in contained:
+        if inner in to_apply and outer in to_apply:
+            inner_of[inner] = outer
+            accounting[inner] = {
+                "status": "contained",
+                "reason": f"already inside {outer}'s reading (the file's "
+                          "contained list); applying both would count it "
+                          "twice"}
+    to_apply = [k for k in to_apply if k not in inner_of]
+
     def _run(keys: list[str]) -> float:
         y = np.array(ref.x, dtype=complex)
         for key in keys:
@@ -475,8 +531,12 @@ def replay(path: str | os.PathLike, view: str = "tx",
         return float(evm_of_signal(y, ref, equalize="per_tone").db)
 
     explained = _run(to_apply)
-    cal_only = _run([k for k in to_apply if k != DISTORTION_KEY])
-    terms = {k: _run([k]) for k in to_apply}
+    # the calibration artefacts on their own: with the distortion term
+    # set aside, what it contained is no longer counted anywhere else
+    cal_only = _run([k for k in to_apply if k != DISTORTION_KEY]
+                    + [k for k, outer in inner_of.items()
+                       if outer == DISTORTION_KEY])
+    terms = {k: _run([k]) for k in to_apply + sorted(inner_of)}
 
     gap = explained - measured
     p_meas, p_expl = 10.0 ** (measured / 10.0), 10.0 ** (explained / 10.0)

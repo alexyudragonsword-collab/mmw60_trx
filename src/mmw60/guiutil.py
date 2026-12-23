@@ -42,6 +42,7 @@ from .config import AY_WAVEFORMS, Mmw60Config, zero_if_60ghz
 from .frontend import Frontend60
 from .frontend.array60 import Array60
 from .frontend.grid import pa_isolated_evm_db
+from .vendor.wifitrx.cal.dpd_cal import DPD_MIN_TRAIN_SAMPLES
 
 #: bump when the shape of a report changes: an envelope of another schema is never fresh
 SCHEMA = 2            # 2 (2026-11-21): the LO models are a part of their own (``table.lo``)
@@ -901,11 +902,15 @@ def calibration_from_runs(runs: list, fe: Frontend60, st: dict | None = None) ->
             "backoff_db": None if run.pout_dbm is None else fe.psat_dbm - run.pout_dbm,
             "evm_before_db": run.evm_before_db, "evm_after_db": run.evm_after_db,
             "capture_symbols": run.n_symbols, "capture_samples": run.capture_samples,
+            # the DPD step's own burst (longer than the capture when the capture is short); None without the step
+            "dpd_train_symbols": run.dpd_train_symbols,
             "modem_view": ({k: fv.get(k) for k in ("evm_modem_db", "tx_evm_modem_db", "rx_evm_modem_db", "rx_nf_db")}
                            if fv else None),
             "three_views": views})
     return _json({
         "kind": "calibration", "study": study(st), "engine": ENGINE_BANNER, "columns": cols, "steps": steps,
+        # the fewest Nyquist-rate samples wifitrx's DPD step trains on (its own constant)
+        "dpd_min_train_samples": int(DPD_MIN_TRAIN_SAMPLES),
         "irr_after_cal_db": calcheck.irr_after_cal(runs),
         "status_rule": {"status_wifitrx": "wifitrx's own verdict of the step on that run",
                         "status_summary": "wifitrx's verdict, and additionally 'degraded' when an ok step's dB metric "

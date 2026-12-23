@@ -77,6 +77,27 @@ def test_waveform_seed_changes_the_training_data_and_zero_is_the_default():
     assert runs[0].rows[-1].value != runs[1].rows[-1].value             # different data, different final reading
 
 
+def test_the_dpd_step_trains_on_its_own_burst_and_the_run_says_how_long_it_was():
+    """wifitrx 0.7.53 (mmw60_trx#103): the DPD step trains on at least 6528 Nyquist-rate samples and
+    lengthens a shorter capture by itself; the other steps and both scorings keep the capture.  The
+    run carries what the step recorded, so the capture length is not read as the DPD's."""
+    from mmw60.vendor.wifitrx.cal.dpd_cal import DPD_MIN_TRAIN_SAMPLES
+    assert DPD_MIN_TRAIN_SAMPLES == 6528
+    fe = Frontend60.from_config(zero_if_60ghz(k=8))
+    # 11ac 20 MHz: 80 samples a symbol, at K = 1 as at K = 32 (upclocking keeps the FFT size)
+    for k in (1, 32):
+        short, long_ = (run_cal_at(fe, k, 20e6, standard="11ac", obo_db=fe.obo_db, n_symbols=n) for n in (8, 32))
+        assert (short.n_symbols, long_.n_symbols) == (8, 32) and long_.capture_samples == 4 * short.capture_samples
+        assert short.dpd_train_symbols == long_.dpd_train_symbols == 82 == -(-6528 // 80)
+        assert 8.0 < short.dpd_train_peak_db < 13.0
+    # 11be 80 MHz: 1088 samples a symbol, 8 symbols already hold 8704: the step trains on the capture
+    wide = run_cal_at(fe, 8, 80e6, standard="11be", obo_db=fe.obo_db)
+    assert wide.n_symbols == wide.dpd_train_symbols == 8
+    # without the step there is nothing to report
+    off = run_cal_at(fe, 8, 80e6, standard="11be", obo_db=fe.obo_db, with_dpd=False)
+    assert off.dpd_train_symbols is None and off.dpd_train_peak_db is None and off.dpd_kept is None
+
+
 def test_the_2p56ghz_loopback_capture_is_aligned_and_the_isolation_view_reads_the_chain():
     """wifi_trx_cal#7 (ROADMAP D5, closed with wifitrx 0.7.46).  Until
     0.7.44 the capture alignment searched +-32 samples whatever the rate; at

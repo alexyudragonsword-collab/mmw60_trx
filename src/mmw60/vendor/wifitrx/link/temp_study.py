@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/link/temp_study.py
+# Vendored from wifi_trx_cal@fc4cefb8243a242a69442c4f8677827eddec7391: src/wifitrx/link/temp_study.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """Temperature hold study: how far does a 25 degC calibration survive?
 
@@ -28,7 +28,7 @@ import numpy as np
 
 from ..cal.base import CalResult, _jsonable
 from ..cal.deps import recal_steps
-from ..cal.dpd_cal import pa_out_evm_db
+from ..cal.dpd_cal import dpd_training_config, pa_out_evm_db
 from ..cal.dpd_tracking import tracked_update, tracking_adapter
 from ..cal.group_delay import estimate_gd_mismatch_ps
 from ..cal.residuals import RESIDUAL_SPEC, extract_residuals
@@ -105,7 +105,8 @@ def _dpd_evm_db(tx: TxChain, cfg: OFDMConfig, drive_scale: float) -> float:
     """The ``dpd`` step's after-metric, read again: PA-output EVM of the
     training waveform at the training drive, in the closure target's
     convention (``cal.dpd_cal.pa_out_evm_db``)."""
-    return pa_out_evm_db(tx, generate_ofdm(cfg), drive_scale)
+    return pa_out_evm_db(tx, generate_ofdm(dpd_training_config(cfg)),
+                         drive_scale)
 
 
 def measure_residual_surface(tx: TxChain, rx: RxChain, path: LoopbackPath,
@@ -348,7 +349,10 @@ def temperature_hold_study(tx: TxChain, rx: RxChain, path: LoopbackPath,
             # the observation coupler the DPD step itself uses (>= 40 dB:
             # the receiver's own IM3 must not be learned into the inverse)
             track_path = replace(path, atten_db=max(path.atten_db, 40.0))
-            x_track = generate_ofdm(cfg).x * drive_scale
+            # the burst the one-shot step trained on: a tracker fed a
+            # shorter one would be compared with it on another envelope
+            x_track = (generate_ofdm(dpd_training_config(cfg)).x
+                       * drive_scale)
             tracker = tracking_adapter(tx, rx, x_track, track_path,
                                        **_dpd_basis(results))
 

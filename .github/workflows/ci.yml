@@ -165,7 +165,7 @@ jobs:
         continue-on-error: true
         with:
           repository: alexyudragonsword-collab/wifi_trx_cal
-          ref: be9b1297ef1232f224d5c154635bbb7a335c0d88
+          ref: fc4cefb8243a242a69442c4f8677827eddec7391
           token: ${{ secrets.SIBLING_READ_TOKEN || github.token }}
           path: _siblings/wifi_trx_cal
       # spec_sources is public: no token (mmw60_trx#21)

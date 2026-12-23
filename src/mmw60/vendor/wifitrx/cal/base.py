@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/cal/base.py
+# Vendored from wifi_trx_cal@fc4cefb8243a242a69442c4f8677827eddec7391: src/wifitrx/cal/base.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """Calibration result/state containers.
 
@@ -18,7 +18,11 @@ from typing import Any
 #: The cal-state file's major format tag (the inspector carries its own
 #: copy — it must stay stdlib-only and importable next to the JSON).
 FORMAT = "wifitrx-cal-state-v1"
-#: Additive changes inside v1, MAJOR.MINOR.  1.4 (0.7.47): the two
+#: Additive changes inside v1, MAJOR.MINOR.  1.5 (0.7.54):
+#: ``residuals.contained`` -- pairs (inner, outer) where the inner key's
+#: effect is already inside the outer key's reading, so a sum applies
+#: the outer one only (the TX IQ image inside the PA-output DPD figure,
+#: B56); a file without the list is summed as before.  1.4 (0.7.47): the two
 #: corrections a calibration step programs that the file used to drop --
 #: ``tx.dpd`` (the predistorter: model class, config, coefficients and
 #: the envelope bound) and ``rx.w2_by_state`` (the per-gain-state image
@@ -33,7 +37,7 @@ FORMAT = "wifitrx-cal-state-v1"
 #: impairment specification entry; 1.1 (0.7.18): the three
 #: *_evm_modem_db totals and conditions.ce_smooth_tones; 1.0: everything
 #: before, which wrote no schema_version at all.
-SCHEMA_VERSION = "1.4"
+SCHEMA_VERSION = "1.5"
 
 
 @dataclass
@@ -326,6 +330,14 @@ def cal_state_readme(doc: dict) -> str:
                       "two ways — apply at most one of each:", ""]
             lines += [f"* `{a}` / `{b}` (keep the second)"
                       for a, b in dups]
+            lines.append("")
+        contained = res.get("contained") or []
+        if contained:
+            lines += ["Keys whose effect is already inside another key's "
+                      "reading — in a sum apply the outer one only, or "
+                      "the inner one is counted twice:", ""]
+            lines += [f"* `{inner}` is inside `{outer}`"
+                      for inner, outer in contained]
             lines.append("")
 
     temp = res.get("temperature") or {}

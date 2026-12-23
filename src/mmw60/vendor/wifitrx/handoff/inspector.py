@@ -1,4 +1,4 @@
-# Vendored from wifi_trx_cal@be9b1297ef1232f224d5c154635bbb7a335c0d88: src/wifitrx/handoff/inspector.py
+# Vendored from wifi_trx_cal@fc4cefb8243a242a69442c4f8677827eddec7391: src/wifitrx/handoff/inspector.py
 # Adapted-copy policy: see src/mmw60/vendor/__init__.py
 """Standalone cal-state inspector: stdlib-only, checks against embedded spec.
 
@@ -24,7 +24,7 @@ import sys
 
 FORMAT = "wifitrx-cal-state-v1"
 #: mirrors wifitrx.cal.base.SCHEMA_VERSION (stdlib-only file: no import)
-SCHEMA_VERSION = "1.4"
+SCHEMA_VERSION = "1.5"
 
 # severity ordering for the exit code: any "error" -> exit 1
 SEVERITIES = ("error", "warning", "info")
@@ -125,6 +125,11 @@ def inspect_cal_state(doc: dict) -> list[dict]:
             add("info", " + ".join(pair), "two observations of one "
                 "physical quantity; apply at most one (the second is "
                 "the finer instrument)")
+    for pair in residuals.get("contained") or []:
+        if len(pair) == 2 and all(k in values for k in pair):
+            add("info", " in ".join(pair), "the first key's effect is "
+                "already inside the second key's reading; in a sum "
+                "apply the second only")
     if doc.get("results") and not values:
         add("info", "-", "no residuals block: the file predates the "
             "embedded residual spec, so the replay cross-check "
