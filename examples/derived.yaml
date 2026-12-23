@@ -234,7 +234,7 @@
     gp: {example: "09", after: "== 4. wifitrx's DPD step on each PA", line: "11ad EM 8 {*} {*} {*} {} {*}"}
     gs: {example: "09", after: "== 4. wifitrx's DPD step on each PA", line: "presets 8 {*} {*} {*} {} {*}"}
   quotes:
-    - {doc: ROADMAP.md, text: "拿回 {gp} dB（{p0} → {p1}），对测量形状（现在的预设）拿回 {gs} dB（{s0} → {s1}）"}
+    - {doc: ROADMAP.md, text: "拿回 {gp} dB（{p0} → {p1}，一轮都没写入），对测量形状（现在的预设）拿回 {gs} dB（{s0} → {s1}）"}
 
 - name: ex11 CFO lost beyond the L-STF range at K = 4 without the multi-link estimate, topology A and topology B (11ac 20 MHz base, 400 packets per cell)
   values:
