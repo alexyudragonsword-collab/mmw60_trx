@@ -11,12 +11,13 @@ mmw60 0.4.0; full; profile poweron; front end rapp_11ad Pout 7.1 dBm, TX leak -3
   K=1   group_delay            ok        error_ps -14.68
   K=1   rx_iq                  ok        irr_min_db 55.70
   K=1   tx_power               ok
-  K=1   dpd                    degraded  evm_db -24.39
+  K=1   dpd                    degraded  evm_db -21.97
   K=1   agc_sweep              ok        worst_landing_err_db 0.07
-  K=1   final_loopback_evm     ok        tx_evm_modem_db -21.37 evm_db: composite TX+RX loopback EVM (shared LO — phase noise cancels); tx_evm_d
-  operating point at the final check: Pout 7.18 dBm, back-off 7.42 dB from Psat (1 run of the sequence)
-  scoring waveform: 11ac 20 MHz (standard pilots); loopback EVM before/after: -21.6 / -25.3 dB  [~s]
-  final EVM as a standard receiver reads it: loopback -21.3, TX alone -21.4, RX alone -27.3 dB; RX NF 13.8 dB
+  K=1   final_loopback_evm     ok        tx_evm_modem_db -23.32 evm_db: composite TX+RX loopback EVM (shared LO — phase noise cancels); tx_evm_d
+  operating point at the final check: Pout 7.19 dBm, back-off 7.41 dB from Psat (1 run of the sequence)
+  scoring waveform: 11ac 20 MHz (standard pilots); loopback EVM before/after: -21.6 / -29.5 dB  [~s]
+  capture: 8 symbols; the DPD step trained on 82 (peak 9.50 dB over rms)
+  final EVM as a standard receiver reads it: loopback -23.3, TX alone -23.3, RX alone -27.3 dB; RX NF 13.8 dB
 
 == K = 4, base 20 MHz -> 80 MHz at 0.16 GS/s ==
   K=4   tx_lpf_corner          ok        fc_err_pct 0.00
@@ -28,11 +29,12 @@ mmw60 0.4.0; full; profile poweron; front end rapp_11ad Pout 7.1 dBm, TX leak -3
   K=4   group_delay            ok        error_ps -27.89
   K=4   rx_iq                  ok        irr_min_db 53.81
   K=4   tx_power               ok
-  K=4   dpd                    degraded  evm_db -22.14
+  K=4   dpd                    degraded  evm_db -21.90
   K=4   agc_sweep              ok        worst_landing_err_db 0.21
   K=4   final_loopback_evm     ok        tx_evm_modem_db -21.60 evm_db: composite TX+RX loopback EVM (shared LO — phase noise cancels); tx_evm_d
   operating point at the final check: Pout 7.09 dBm, back-off 7.51 dB from Psat (1 run of the sequence)
   scoring waveform: 11ac 80 MHz (standard pilots); loopback EVM before/after: -21.8 / -22.7 dB  [~s]
+  capture: 8 symbols; the DPD step trained on 21 (peak 9.46 dB over rms)
   final EVM as a standard receiver reads it: loopback -22.3, TX alone -21.6, RX alone -27.9 dB; RX NF 13.8 dB
 
 == K = 8, base 20 MHz -> 160 MHz at 0.32 GS/s ==
@@ -45,11 +47,12 @@ mmw60 0.4.0; full; profile poweron; front end rapp_11ad Pout 7.1 dBm, TX leak -3
   K=8   group_delay            ok        error_ps -39.78
   K=8   rx_iq                  ok        irr_min_db 50.48
   K=8   tx_power               ok
-  K=8   dpd                    degraded  evm_db -21.87
+  K=8   dpd                    degraded  evm_db -21.78
   K=8   agc_sweep              ok        worst_landing_err_db 0.44
   K=8   final_loopback_evm     ok        tx_evm_modem_db -21.41 evm_db: composite TX+RX loopback EVM (shared LO — phase noise cancels); tx_evm_d
   operating point at the final check: Pout 7.09 dBm, back-off 7.51 dB from Psat (1 run of the sequence)
   scoring waveform: 11ac 160 MHz (standard pilots); loopback EVM before/after: -21.3 / -22.5 dB  [~s]
+  capture: 8 symbols; the DPD step trained on 11 (peak 9.50 dB over rms)
   final EVM as a standard receiver reads it: loopback -22.0, TX alone -21.4, RX alone -27.5 dB; RX NF 13.4 dB
 
 == K = 16, base 20 MHz -> 320 MHz at 0.64 GS/s ==
@@ -67,6 +70,7 @@ mmw60 0.4.0; full; profile poweron; front end rapp_11ad Pout 7.1 dBm, TX leak -3
   K=16  final_loopback_evm     ok        tx_evm_modem_db -21.70 evm_db: composite TX+RX loopback EVM (shared LO — phase noise cancels); tx_evm_d
   operating point at the final check: Pout 7.15 dBm, back-off 7.45 dB from Psat (1 run of the sequence)
   scoring waveform: 11be 320 MHz (standard pilots); loopback EVM before/after: -19.0 / -24.3 dB  [~s]
+  capture: 8 symbols; the DPD step trained on 8 (peak 10.91 dB over rms)
   final EVM as a standard receiver reads it: loopback -22.6, TX alone -21.7, RX alone -27.8 dB; RX NF 19.8 dB
 
 == K = 32, base 20 MHz -> 640 MHz at 1.28 GS/s ==
@@ -79,12 +83,13 @@ mmw60 0.4.0; full; profile poweron; front end rapp_11ad Pout 7.1 dBm, TX leak -3
   K=32  group_delay            ok        error_ps -7.58
   K=32  rx_iq                  ok        irr_min_db 50.09
   K=32  tx_power               ok
-  K=32  dpd                    degraded  evm_db -22.45
+  K=32  dpd                    degraded  evm_db -22.80
   K=32  agc_sweep              ok        worst_landing_err_db 0.15
-  K=32  final_loopback_evm     ok        tx_evm_modem_db -21.86 evm_db: composite TX+RX loopback EVM (shared LO — phase noise cancels); tx_evm_d
-  operating point at the final check: Pout 7.11 dBm, back-off 7.49 dB from Psat (1 run of the sequence)
-  scoring waveform: 11ac 20 MHz x32 upclocked (52 tones at 10 MHz, the base's 4 pilots); loopback EVM before/after: -15.7 / -22.4 dB  [~s]
-  final EVM as a standard receiver reads it: loopback -20.8, TX alone -21.9, RX alone -29.6 dB; RX NF 19.5 dB
+  K=32  final_loopback_evm     ok        tx_evm_modem_db -21.49 evm_db: composite TX+RX loopback EVM (shared LO — phase noise cancels); tx_evm_d
+  operating point at the final check: Pout 7.14 dBm, back-off 7.46 dB from Psat (1 run of the sequence)
+  scoring waveform: 11ac 20 MHz x32 upclocked (52 tones at 10 MHz, the base's 4 pilots); loopback EVM before/after: -15.7 / -24.7 dB  [~s]
+  capture: 8 symbols; the DPD step trained on 82 (peak 9.50 dB over rms)
+  final EVM as a standard receiver reads it: loopback -20.3, TX alone -21.5, RX alone -29.6 dB; RX NF 19.5 dB
 
 == K = 32, base 80 MHz -> 2560 MHz at 5.12 GS/s ==
   K=32  tx_lpf_corner          ok        fc_err_pct 0.00
@@ -113,15 +118,16 @@ mmw60 0.4.0; full; profile poweron; front end rapp_11ad Pout 7.1 dBm, TX leak -3
   K=32  final_loopback_evm     ok        tx_evm_modem_db -21.75 evm_db: composite TX+RX loopback EVM (shared LO — phase noise cancels); tx_evm_d
   operating point at the final check: Pout 7.13 dBm, back-off 7.47 dB from Psat (2 runs of the sequence)
   scoring waveform: 11be 80 MHz x32 upclocked (996 tones at 2.5 MHz, the base's 16 pilots); loopback EVM before/after: 3.0 / -21.3 dB  [~s]
+  capture: 8 symbols; the DPD step trained on 8 (peak 9.72 dB over rms)
   final EVM as a standard receiver reads it: loopback -20.9, TX alone -21.8, RX alone -28.2 dB; RX NF 20.4 dB
 
 == the final check's loopback read three ways (ROADMAP C7; dB) ==
 column            isolation CPE first   modem  phase ramp  coherence
-K=1 20M               -25.3     -25.2   -21.3      0.00 rad       0.99
+K=1 20M               -29.5     -29.3   -23.3      0.01 rad       1.00
 K=4 80M               -22.7     -22.7   -22.3      0.03 rad       0.98
 K=8 160M              -22.5     -22.5   -22.0      0.01 rad       0.98
 K=16 320M             -24.3     -24.3   -22.6      0.00 rad       0.99
-K=32 640M             -22.4     -22.3   -20.8      0.00 rad       0.99
+K=32 640M             -24.7     -24.6   -20.3      0.01 rad       0.99
 K=32 2560M            -21.3     -21.3   -20.9      0.10 rad       0.98
 isolation = wifitrx's isolation view as it computes it (the per-tone equaliser, then each symbol's common phase; since wifitrx 0.7.45, B46); CPE first = the order it used before (the common phase over all tones on the raw symbols, then the equaliser); modem = wifitrx's modem view (LTF channel estimate, pilot CPE).  phase ramp = the linear part of the loopback's channel phase across the band (a residual delay the capture alignment leaves: none since wifitrx 0.7.46, whose delay search follows the loopback delay, wifi_trx_cal#7; before, 6.06 rad at 2.56 GHz and the CPE-first view read -13.6 dB there); coherence = |mean of e^(j phase)| over the tones: near 0 a common-phase-first estimate is pulled by the 64-QAM amplitudes
 
@@ -133,22 +139,23 @@ cell                     IRR  scale  floor CR  floor flat  TD flat  TD CR  ideal
 IRR = the calibrated residual per side (example 03's, derived.irr_after_cal_measured_db); scale = the factor on every IQ mismatch term that puts the analytic image there; floor CR includes the ISI beyond the guard interval on the stand-in (7 ns rms, LOS K 10 dB), floor flat does not; TD = 16 packets each; ideal CR = the ideal chain on the same channel (ISI and the receiver's estimates alone)
 
 == sensitivity: capture length at K = 32, base 20 MHz (assumed.cal_capture_symbols) ==
- symbols  samples     dpd  loopback  TX alone  RX alone   (EVM dB; the first row is the column above)
-       8     1280   -22.4     -20.8     -21.9     -29.6
-      32     5120   -22.9     -23.5     -24.7     -30.5
-       8     1280     off     -20.8     -21.9     -29.6
+ symbols  samples  dpd on     dpd  loopback  TX alone  RX alone   (EVM dB; the first row is the column above; dpd on = the symbols the DPD step trained on)
+       8     1280      82   -22.8     -20.3     -21.5     -29.6
+      32     5120      82   -23.3     -22.9     -24.3     -30.5
+       8     1280       —     off     -20.8     -21.9     -29.6
+      32     5120       —     off     -20.8     -21.8     -30.5
 the training waveform's random data, waveform_seed 0-23 (the rows above are seed 0), at the same back-off: how often the DPD step writes a predistorter and what it gains at the PA output (dB, its own readings)
-  K  symbols  samples  written  gain mean  median    max  >= 1 dB
-  1        8     1280     5/24       0.36    0.00   3.89        3
-  1       32     5120     6/24       0.48    0.00   4.11        3
- 32        8     1280     1/24       0.01    0.00   0.19        0
- 32       32     5120     5/24       0.16    0.00   2.42        2
-the capture length is not what decides the DPD step here: at this back-off it writes a predistorter for a minority of training waveforms, at K = 1 as at K = 32
+  K  symbols  samples  dpd on  written  gain mean  median    max  >= 1 dB
+  1        8     1280      82    17/24       1.31    1.05   4.37       13
+  1       32     5120      82    18/24       1.26    0.88   4.60       11
+ 32        8     1280      82    14/24       0.68    0.43   3.47        7
+ 32       32     5120      82    13/24       0.76    0.10   4.62        7
+the DPD step trains on its own burst (wifitrx 0.7.53: at least 6528 Nyquist-rate samples), here 82 symbols whatever the capture: the capture length changes the other steps and the scoring only.  The step writes a predistorter for 13-18 of 24 training waveforms.  (On wifitrx 0.7.50 it trained on the capture itself and wrote one for 1-6 of 24 at 8 and at 32 symbols: neither capture was long enough, which this table then read as 'the capture length is not what decides'.)
 
 == sensitivity: wifitrx's default drive at K = 8, base 20 MHz (how this example ran until 2026-11-13) ==
 drive                    Pout  back-off  from P1dB     dpd  loopback  TX alone  RX alone
-preset back-off          7.09      7.51       2.91   -21.9     -22.0     -21.4     -27.5
-wifitrx default          7.68      6.92       2.32   -20.9     -20.9     -20.4     -27.4
+preset back-off          7.09      7.51       2.91   -21.8     -22.0     -21.4     -27.5
+wifitrx default          7.68      6.92       2.32   -20.8     -20.9     -20.4     -27.4
 (dBm, dB from Psat, dB below P1dB, then EVM dB.  The default drive lands where the PA's gain puts it: it is not an operating point anyone chose)
 
 == step × K (status, metric) ==
@@ -162,9 +169,9 @@ tx_iq                             ok 53.6           ok 56.7           ok 51.5   
 group_delay                      ok -14.7          ok -27.9          ok -39.8          ok -16.3           ok -7.6            ok 8.9
 rx_iq                             ok 55.7           ok 53.8     degraded 50.5     degraded 51.7     degraded 50.1     degraded 45.2
 tx_power                               ok                ok                ok                ok                ok                ok
-dpd                        degraded -24.4    degraded -22.1    degraded -21.9    degraded -22.6    degraded -22.4    degraded -21.9
+dpd                        degraded -22.0    degraded -21.9    degraded -21.8    degraded -22.6    degraded -22.8    degraded -21.9
 agc_sweep                          ok 0.1            ok 0.2            ok 0.4            ok 0.1            ok 0.2      degraded 0.1
-final_loopback_evm               ok -21.4          ok -21.6          ok -21.4          ok -21.7          ok -21.9          ok -21.8
+final_loopback_evm               ok -23.3          ok -21.6          ok -21.4          ok -21.7          ok -21.5          ok -21.8
 
 == mechanisms ==
 - tx_lpf_corner: 角频搜索相对 BW（recommended_lpf_corner_hz × BW），随 K 缩放；n = 2^14 样本的扫频分辨率随 fs 变粗
