@@ -58,6 +58,7 @@ from mmw60.config import ChannelConfig, zero_if_60ghz              # noqa: E402
 from mmw60.frontend import Frontend60                              # noqa: E402
 from mmw60.frontend.grid import analytic_floors, pa_isolated_evm_db  # noqa: E402
 from mmw60.sim.link import evm_at                                  # noqa: E402
+from mmw60.vendor.wifitrx.cal.sequence import tx_snapshot          # noqa: E402
 
 #: training waveforms (``run_cal_at(waveform_seed=…)``) per cell of the capture-length table
 N_SEEDS = 24
@@ -175,31 +176,45 @@ def main(argv=None) -> int:
             print(f"{no_dpd.n_symbols:>8} {no_dpd.capture_samples:>8} {'—':>7} {'off':>7} {v['evm_modem_db']:9.1f} "
                   f"{v['tx_evm_modem_db']:9.1f} {v['rx_evm_modem_db']:9.1f}")
         print(f"the training waveform's random data, waveform_seed 0-{N_SEEDS - 1} (the rows above are seed 0), at the same "
-              "back-off: how often the DPD step writes a predistorter and what it gains at the PA output (dB, its own "
-              "readings)")
+              "back-off: how often the DPD step writes a predistorter, what it gains at the PA output by its own "
+              "readings, and what the final check reads on the same chain with the predistorter in and taken out (dB)")
         print(f"{'K':>3} {'symbols':>8} {'samples':>8} {'dpd on':>7} {'written':>8} {'gain mean':>10} {'median':>7} {'max':>6} "
-              f"{'>= 1 dB':>8}")
-        written, trained = [], set()
+              f"{'>= 1 dB':>8}   {'TX alone: in':>12} {'out':>7} {'in - out':>9} {'sd in':>6} {'sd out':>7} {'worse':>6}")
+        written, trained, worse_all = [], set(), []
         for kk in (1, k):
             for n_sym in (runs[4].n_symbols, 32):
-                gains, wrote, smp, on = [], 0, 0, set()
+                gains, wrote, smp, on, tx_in, tx_out = [], 0, 0, set(), [], []
                 for s in range(N_SEEDS):
                     r = run_cal_at(fe, kk, base, standard="11ac", n_symbols=n_sym, obo_db=fe.obo_db, waveform_seed=s)
                     wrote += bool(r.dpd_kept)
                     gains.append(r.dpd_before_db - r.dpd_after_db)
                     smp = r.capture_samples
                     on.add(r.dpd_train_symbols)
+                    tx, _, cfg_s, _, drive = r.chains          # the calibrated chain the final check read
+                    tx_in.append(r.final_views["tx_evm_modem_db"])
+                    tx.dpd = None                              # the same chain, the predistorter taken out
+                    tx_out.append(float(tx_snapshot(tx, cfg_s, drive_scale=drive)["evm_modem_db"]))
                 written.append(wrote)
                 trained |= on
+                d = np.array(tx_in) - np.array(tx_out)
+                worse_all.append(int((d > 0.05).sum()))
                 print(f"{kk:>3} {n_sym:>8} {smp:>8} {'/'.join(str(x) for x in sorted(on)):>7} {f'{wrote}/{N_SEEDS}':>8} "
-                      f"{np.mean(gains):10.2f} {np.median(gains):7.2f} {max(gains):6.2f} {sum(g >= 1.0 for g in gains):>8}",
-                      flush=True)
+                      f"{np.mean(gains):10.2f} {np.median(gains):7.2f} {max(gains):6.2f} {sum(g >= 1.0 for g in gains):>8}   "
+                      f"{np.mean(tx_in):12.2f} {np.mean(tx_out):7.2f} {d.mean():+9.2f} {np.std(tx_in):6.2f} "
+                      f"{np.std(tx_out):7.2f} {f'{worse_all[-1]}/{N_SEEDS}':>6}", flush=True)
         print(f"the DPD step trains on its own burst (wifitrx 0.7.53: at least 6528 Nyquist-rate samples), here "
               f"{'/'.join(str(x) for x in sorted(trained))} symbols whatever the capture: the capture length changes the other "
               f"steps and the scoring only.  The step writes a predistorter for {min(written)}-{max(written)} of {N_SEEDS} "
               "training waveforms.  (On wifitrx 0.7.50 it trained on the capture itself and wrote one for 1-6 of 24 at 8 and "
               "at 32 symbols: neither capture was long enough, which this table then read as 'the capture length is not what "
               "decides'.)")
+        print("TX alone = the final check's modem-form TX EVM on the run's own scoring waveform; out = the same chain "
+              "read again with its predistorter removed (where none was written the two are one number); sd = the "
+              f"standard deviation over the {N_SEEDS} training waveforms; worse = how many read worse with the "
+              f"predistorter in by more than 0.05 dB ({min(worse_all)}-{max(worse_all)} of {N_SEEDS} here).  The two seed-0 "
+              "'TX alone' rows above are one draw each of 'in'; what the predistorter does at a capture length is the "
+              "'in - out' column.  tools/diag_a2_dpd_on_scoring.py reads the same chains on longer bursts and splits "
+              "them by the pass the step kept.")
     if not quick:
         k, base = 8, 20e6
         print(f"\n== sensitivity: wifitrx's default drive at K = {k}, base {base / 1e6:g} MHz (how this example ran "
