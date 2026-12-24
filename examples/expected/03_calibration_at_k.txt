@@ -144,13 +144,14 @@ IRR = the calibrated residual per side (example 03's, derived.irr_after_cal_meas
       32     5120      82   -23.3     -22.9     -24.3     -30.5
        8     1280       —     off     -20.8     -21.9     -29.6
       32     5120       —     off     -20.8     -21.8     -30.5
-the training waveform's random data, waveform_seed 0-23 (the rows above are seed 0), at the same back-off: how often the DPD step writes a predistorter and what it gains at the PA output (dB, its own readings)
-  K  symbols  samples  dpd on  written  gain mean  median    max  >= 1 dB
-  1        8     1280      82    17/24       1.31    1.05   4.37       13
-  1       32     5120      82    18/24       1.26    0.88   4.60       11
- 32        8     1280      82    14/24       0.68    0.43   3.47        7
- 32       32     5120      82    13/24       0.76    0.10   4.62        7
+the training waveform's random data, waveform_seed 0-23 (the rows above are seed 0), at the same back-off: how often the DPD step writes a predistorter, what it gains at the PA output by its own readings, and what the final check reads on the same chain with the predistorter in and taken out (dB)
+  K  symbols  samples  dpd on  written  gain mean  median    max  >= 1 dB   TX alone: in     out  in - out  sd in  sd out  worse
+  1        8     1280      82    17/24       1.31    1.05   4.37       13         -21.97  -21.28     -0.69   2.21    0.41   7/24
+  1       32     5120      82    18/24       1.26    0.88   4.60       11         -21.91  -21.05     -0.86   1.56    0.36   3/24
+ 32        8     1280      82    14/24       0.68    0.43   3.47        7         -22.09  -21.69     -0.40   2.34    0.51   6/24
+ 32       32     5120      82    13/24       0.76    0.10   4.62        7         -21.97  -21.54     -0.43   1.39    0.40   4/24
 the DPD step trains on its own burst (wifitrx 0.7.53: at least 6528 Nyquist-rate samples), here 82 symbols whatever the capture: the capture length changes the other steps and the scoring only.  The step writes a predistorter for 13-18 of 24 training waveforms.  (On wifitrx 0.7.50 it trained on the capture itself and wrote one for 1-6 of 24 at 8 and at 32 symbols: neither capture was long enough, which this table then read as 'the capture length is not what decides'.)
+TX alone = the final check's modem-form TX EVM on the run's own scoring waveform; out = the same chain read again with its predistorter removed (where none was written the two are one number); sd = the standard deviation over the 24 training waveforms; worse = how many read worse with the predistorter in by more than 0.05 dB (3-7 of 24 here).  The two seed-0 'TX alone' rows above are one draw each of 'in'; what the predistorter does at a capture length is the 'in - out' column.  tools/diag_a2_dpd_on_scoring.py reads the same chains on longer bursts and splits them by the pass the step kept.
 
 == sensitivity: wifitrx's default drive at K = 8, base 20 MHz (how this example ran until 2026-11-13) ==
 drive                    Pout  back-off  from P1dB     dpd  loopback  TX alone  RX alone
