@@ -8,6 +8,7 @@ import dataclasses as dc
 import numpy as np
 import pytest
 
+from conftest import assert_exported_at_the_cited_commit
 from mmw60 import compare
 from mmw60 import spec
 from mmw60.config import (ChannelConfig, Mmw60Config, PhaseNoiseConfig, if_extender_60ghz, ifext_chip_channels_hz,
@@ -100,7 +101,7 @@ def test_the_fixed_lo_noise_sits_at_the_lo_frequency_not_the_carrier(tmp_path):
     x9 = spec.value("survey.clock_profile_wu19_x9")
     src = load_clock_profile(x9["file"])
     assert (src["multiply_by"], src["f0_hz"], src["f_in_hz"]) == (9, x9["f0_hz"], x9["f_in_hz"])
-    assert "d67043e" in src["source"] and "d67043e" in spec.survey("survey.clock_profile_wu19_x9").cite
+    assert_exported_at_the_cited_commit(src, "survey.clock_profile_wu19_x9")
     c9 = with_profile(a, x9["file"], scheme="fixed_lo_x9")
     fe9 = Frontend60.from_config(c9)
     s9 = LinkSim(c9, frontend=fe9)
@@ -108,7 +109,7 @@ def test_the_fixed_lo_noise_sits_at_the_lo_frequency_not_the_carrier(tmp_path):
     assert s9.ifx.tx.stage.lo_profile is fe9.lo.profile and s9.ifx.rx.stage.lo_profile is fe9.lo.profile
     ssb = 10 * np.log10(fe9.lo.profile.psd(np.array(src["f_hz"])) / 2)
     assert np.allclose(ssb, src["l_dbc_hz"])                                # used as written, no second shift
-    assert fe9.lo.ipn_dbc(*PN_BAND_HZ) == pytest.approx(-34.0, abs=0.1)
+    assert fe9.lo.ipn_dbc(*PN_BAND_HZ) == pytest.approx(-34.18, abs=0.02)      # -33.99 before the 2026-12-25 re-export
     # what topology A read before: the x10 file at the carrier, 0.95 dB more IPN; it is now refused
     x10 = spec.value("survey.clock_profile_wu19_x10")["file"]
     old = Frontend60.from_config(with_profile(zero_if_60ghz(k=1), x10)).lo.ipn_dbc(*PN_BAND_HZ)

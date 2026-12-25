@@ -168,18 +168,18 @@ pole_zero (11ad EM shape, Liu numbers)                32     -31.1   -31.6  -16.
 wifitrx_wifi7 (the WiFi 7 synthesizer)                 1     -46.9   -42.3  -20.7    7.6  MCS3
 wifitrx_wifi7 (the WiFi 7 synthesizer)                 8     -46.9   -49.6  -20.6  -20.7  MCS3
 wifitrx_wifi7 (the WiFi 7 synthesizer)                32     -46.9   -54.7  -16.6  -17.1  MCS2
-pllsim wu19 x10, floor -150 dBc/Hz (assumed)           1     -33.0   -27.9  -19.9    5.9  MCS3
-pllsim wu19 x10, floor -150 dBc/Hz (assumed)           8     -33.0   -32.0  -20.3  -19.8  MCS3
-pllsim wu19 x10, floor -150 dBc/Hz (assumed)          32     -33.0   -36.1  -16.6  -16.5  MCS2
-pllsim wu19 x10, floor -160 dBc/Hz                     1     -33.0   -27.9  -19.9    5.9  MCS3
-pllsim wu19 x10, floor -160 dBc/Hz                     8     -33.0   -32.0  -20.3  -19.8  MCS3
-pllsim wu19 x10, floor -160 dBc/Hz                    32     -33.0   -36.1  -16.6  -16.5  MCS2
-pllsim wu19 x10, floor -140 dBc/Hz                     1     -33.0   -27.9  -19.9    5.9  MCS3
-pllsim wu19 x10, floor -140 dBc/Hz                     8     -33.0   -31.9  -20.3  -19.8  MCS3
-pllsim wu19 x10, floor -140 dBc/Hz                    32     -33.0   -35.7  -16.6  -16.5  MCS2
-pllsim wu19 x10, floor -130 dBc/Hz                     1     -33.0   -27.9  -19.9    5.9  MCS3
-pllsim wu19 x10, floor -130 dBc/Hz                     8     -33.0   -31.6  -20.3  -19.8  MCS3
-pllsim wu19 x10, floor -130 dBc/Hz                    32     -33.0   -33.0  -16.5  -16.5  MCS2
+pllsim wu19 x10, floor -150 dBc/Hz (assumed)           1     -33.2   -28.1  -20.0    5.8  MCS3
+pllsim wu19 x10, floor -150 dBc/Hz (assumed)           8     -33.2   -32.2  -20.3  -19.8  MCS3
+pllsim wu19 x10, floor -150 dBc/Hz (assumed)          32     -33.2   -36.2  -16.6  -16.5  MCS2
+pllsim wu19 x10, floor -160 dBc/Hz                     1     -33.2   -28.1  -20.0    5.8  MCS3
+pllsim wu19 x10, floor -160 dBc/Hz                     8     -33.2   -32.2  -20.3  -19.8  MCS3
+pllsim wu19 x10, floor -160 dBc/Hz                    32     -33.2   -36.2  -16.6  -16.5  MCS2
+pllsim wu19 x10, floor -140 dBc/Hz                     1     -33.2   -28.1  -20.0    5.8  MCS3
+pllsim wu19 x10, floor -140 dBc/Hz                     8     -33.2   -32.1  -20.3  -19.8  MCS3
+pllsim wu19 x10, floor -140 dBc/Hz                    32     -33.2   -35.8  -16.6  -16.5  MCS2
+pllsim wu19 x10, floor -130 dBc/Hz                     1     -33.1   -28.1  -20.0    5.9  MCS3
+pllsim wu19 x10, floor -130 dBc/Hz                     8     -33.1   -31.7  -20.3  -19.8  MCS3
+pllsim wu19 x10, floor -130 dBc/Hz                    32     -33.1   -33.1  -16.5  -16.5  MCS2
 
 == 6. sensitivity: which guesses decide the verdict (analytic side at every coefficient's range ends) ==
 base pJ/bit ranking (best first): be_upclocked 11be 80M K=8 @60.48 GHz < be_upclocked 11ac 20M K=32 @60.48 GHz < be_upclocked 11be 80M K=4 @60.48 GHz < be 11be 320M IF ext. PA bypass @60.48 GHz < be_upclocked 11ac 20M K=16 @60.48 GHz < be_upclocked 11be 80M K=16 @60.48 GHz < be_upclocked 11ac 20M K=8 @60.48 GHz < be 11be 80M K=1 @6 GHz (WiFi 7 chain) < be_upclocked 11be 80M K=4 IF extender @60.48 GHz < be 11be 320M IF extender @60.48 GHz < be_upclocked 11ac 20M K=16 IF extender @60.48 GHz < be_upclocked 11ac 20M K=4 @60.48 GHz < be_upclocked 11ac 20M K=8 IF extender @60.48 GHz < be 11be 80M IF extender @60.48 GHz < be_upclocked 11ac 20M K=4 IF extender @60.48 GHz < be 11ac 20M K=1 @6 GHz (WiFi 7 chain) < be_upclocked 11ac 20M K=1 @60.48 GHz < be 11ac 20M IF extender @60.48 GHz < be_upclocked 11be 80M K=32 @60.48 GHz
