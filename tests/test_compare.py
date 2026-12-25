@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import yaml
 
-from conftest import REPO
+from conftest import REPO, assert_exported_at_the_cited_commit
 from mmw60 import compare, spec
 from mmw60.config import (PN_MODELS, TOPOLOGIES, WAVEFORMS, WAVEFORMS_BUILT, ChannelConfig, LoConfig, Mmw60Config,
                           PhaseNoiseConfig, if_extender_60ghz, wifi7_baseline_k1, wifi7_chain_k1, zero_if_60ghz)
@@ -369,7 +369,7 @@ def test_lo_profile_is_an_integer_multiplier_or_refused(tmp_path):
         assert p["multiply_by"] == x10["multiply_by"] == 10
         assert p["f0_hz"] == pytest.approx(x10["f0_hz"]) and p["f_in_hz"] == pytest.approx(x10["f_in_hz"])
         assert p["spur_rejection_db"] == spec.value("assumed.lo_multiplier_spur_rejection_db")
-        assert "d67043e" in p["source"] and "d67043e" in spec.survey("survey.clock_profile_wu19_x10").cite
+        assert_exported_at_the_cited_commit(p, "survey.clock_profile_wu19_x10")
         floors[p["floor_dbchz"]] = profile_at_carrier(p, 60.48e9)
     base = load_clock_profile(x10["file"])
     assert base["floor_dbchz"] == spec.value("assumed.lo_multiplier_floor_dbchz")

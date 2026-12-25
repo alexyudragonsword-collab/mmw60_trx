@@ -251,15 +251,15 @@ entries:
     value: {file: "pllsim_wu19_x10_60p48g_floor150.yaml", f0_hz: 60.48e+9, f_in_hz: 6.048e+9, multiply_by: 10, sensitivity_files: ["pllsim_wu19_x10_60p48g_floor160.yaml", "pllsim_wu19_x10_60p48g_floor140.yaml", "pllsim_wu19_x10_60p48g_floor130.yaml"]}
     unit: pllsim clock profile
     source: survey
-    cite: "pll_simulator@d67043e1197692dc203287b437613f7b9db83bb7：pllsim export bench_wu19_spll_frac_52m_6p253g --set fout=6.048G --set osc.f0=6.048G --clock-profile <file> --multiply-by 10 --floor-dbchz=<F> --spur-rejection-db 40（F = −150，灵敏度 −160 / −140 / −130）"
-    note: "未核实（姊妹库模型输出，不是实测）：Wu 2019 预设重调到 6.048 GHz 再过对方的 ×10 倍频器模型，510 点到 30.24 GHz。本库在本地检出的该 commit 上生成（对方 examples/out/ 不入库）；底噪与抑制度是 assumed.lo_multiplier_floor_dbchz / assumed.lo_multiplier_spur_rejection_db。同台表 'LO = pllsim wu19 x10' 各行用它。只用于零中频（拓扑 B，LO 在载频上）；拓扑 A 的固定 LO 在 54.0 GHz，用 survey.clock_profile_wu19_x9。"
+    cite: "pll_simulator@2699caa1f82a2d843e2d095dc58387934e72a2d8：pllsim export bench_wu19_spll_frac_52m_6p253g --set fout=6.048G --set osc.f0=6.048G --clock-profile <file> --multiply-by 10 --floor-dbchz=<F> --spur-rejection-db 40（F = −150，灵敏度 −160 / −140 / −130）"
+    note: "未核实（姊妹库模型输出，不是实测）：Wu 2019 预设重调到 6.048 GHz 再过对方的 ×10 倍频器模型，510 点到 30.24 GHz。本库在本地检出的该 commit 上生成（对方 examples/out/ 不入库）；底噪与抑制度是 assumed.lo_multiplier_floor_dbchz / assumed.lo_multiplier_spur_rejection_db。同台表 'LO = pllsim wu19 x10' 各行用它。只用于零中频（拓扑 B，LO 在载频上）；拓扑 A 的固定 LO 在 54.0 GHz，用 survey.clock_profile_wu19_x9。IPN（10 kHz–100 MHz）−33.2 dBc。重导（2026-12-25，mmw60_trx#108）：2026-11-11 在 d67043e 上导出的那一份 IPN 是 −33.0 dBc；对方之后三处改动（pll_simulator#90 DTC 增益误差的规则、#95 环路滤波电阻、#99 振荡器积分控制电压）让带内相噪低 0.13–0.21 dB（最大在 5.6 MHz 偏移），100 MHz 以上不动，4 MHz 小数杂散 −43.7 → −42.9 dBc（本库的引擎不读杂散）。"
 
   survey.clock_profile_wu19_x9:
     value: {file: "pllsim_wu19_x9_54p0g_floor150.yaml", f0_hz: 54.0e+9, f_in_hz: 6.0e+9, multiply_by: 9}
     unit: pllsim clock profile
     source: survey
-    cite: "pll_simulator@d67043e1197692dc203287b437613f7b9db83bb7：pllsim export bench_wu19_spll_frac_52m_6p253g --set fout=6.0G --set osc.f0=6.0G --clock-profile <file> --multiply-by 9 --floor-dbchz=-150 --spur-rejection-db 40"
-    note: "未核实（姊妹库模型输出，不是实测）：与 survey.clock_profile_wu19_x10 同一个预设、同一个 commit，重调到 6.0 GHz 再过 ×9，507 点到 27 GHz；IPN（10 kHz–100 MHz）−34.0 dBc。拓扑 A 的固定 LO（f_c − f_IF = 54.0 GHz，lo.scheme fixed_lo_x9）用它；×3 / ×4 的 PLL（18.0 / 13.5 GHz）超出对方模型的 12 GHz 覆盖范围（pll_simulator#71），所以 pllsim 行用 ×9。倍频器底噪只生成 −150 一档：底噪四档的灵敏度在 ×10 行上已经量过（埋在 PLL 远端 N²·S 下面）。"
+    cite: "pll_simulator@2699caa1f82a2d843e2d095dc58387934e72a2d8：pllsim export bench_wu19_spll_frac_52m_6p253g --set fout=6.0G --set osc.f0=6.0G --clock-profile <file> --multiply-by 9 --floor-dbchz=-150 --spur-rejection-db 40"
+    note: "未核实（姊妹库模型输出，不是实测）：与 survey.clock_profile_wu19_x10 同一个预设、同一个 commit，重调到 6.0 GHz 再过 ×9，507 点到 27 GHz；IPN（10 kHz–100 MHz）−34.2 dBc（2026-12-25 重导之前 −34.0，原因见 survey.clock_profile_wu19_x10）。拓扑 A 的固定 LO（f_c − f_IF = 54.0 GHz，lo.scheme fixed_lo_x9）用它；×3 / ×4 的 PLL（18.0 / 13.5 GHz）超出对方模型的 12 GHz 覆盖范围（pll_simulator#71），所以 pllsim 行用 ×9。倍频器底噪只生成 −150 一档：底噪四档的灵敏度在 ×10 行上已经量过（埋在 PLL 远端 N²·S 下面）。"
 
   assumed.array_geometry:
     value: {layout: "linear", spacing_lambda: 0.5, element_pattern: "cos"}

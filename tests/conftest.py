@@ -75,6 +75,21 @@ def _now() -> tuple[int, int]:
     return _COUNT["decoder"].read(), _COUNT["process"].read()
 
 
+def assert_exported_at_the_cited_commit(profile: dict, key: str) -> None:
+    """A pllsim clock profile in the package was exported at the pll_simulator
+    commit its table entry cites: the file's own stamp (``commit <12 hex>`` in
+    ``source``, written by ``pllsim export``) is the head of the full SHA in
+    the entry's cite.  Re-exporting moves both or neither (mmw60_trx#108)."""
+    import re
+
+    from mmw60 import spec
+
+    cited = re.search(r"pll_simulator@([0-9a-f]{40})", spec.survey(key).cite)
+    stamp = re.search(r"commit ([0-9a-f]{12})$", profile["source"])
+    assert cited and stamp, (key, profile["source"])
+    assert cited.group(1).startswith(stamp.group(1)), (key, cited.group(1), stamp.group(1))
+
+
 def kernel_free(path: Path) -> set[str]:
     """The listed test files of ``path`` (one name a line, as in tests/; ``#`` starts a comment)."""
     lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
